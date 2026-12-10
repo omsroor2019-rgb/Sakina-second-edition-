@@ -12,3 +12,17 @@ android/app/.cxx/
 android/app/build/
 .idea/
 .vscode/
+
+# Local environment files and signing credentials
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+signing.properties
+*.p12
+*.pfx
+*.pem
+google-services.json
+GoogleService-Info.plist

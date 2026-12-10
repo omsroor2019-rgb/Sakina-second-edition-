@@ -5,6 +5,9 @@ name: Build Sakinah Android APK
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 
@@ -23,6 +26,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Java 17
         uses: actions/setup-java@v6
@@ -68,6 +73,10 @@ jobs:
 
           text = manifest.read_text(encoding='utf-8')
           text = re.sub(r'android:label="[^"]*"', 'android:label="سَكينة"', text, count=1)
+          if 'android:usesCleartextTraffic=' not in text:
+              text = text.replace('<application', '<application android:usesCleartextTraffic="false"', 1)
+          if 'android:allowBackup=' not in text:
+              text = text.replace('<application', '<application android:allowBackup="false"', 1)
           permissions = [
               'android.permission.INTERNET',
               'android.permission.ACCESS_COARSE_LOCATION',

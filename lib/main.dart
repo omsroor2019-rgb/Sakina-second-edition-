@@ -35,6 +35,25 @@ const String appName = 'سَكينة';
 const String quranApi = 'https://api.alquran.cloud/v1';
 const String adhanUrl = 'https://upload.wikimedia.org/wikipedia/commons/b/b0/Beautiful_adhan.ogg';
 
+bool isSecureAudioUrl(String value) {
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      uri.scheme.toLowerCase() == 'https' &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+}
+
+bool isSafeReciterEdition(String edition) {
+  final segments = edition.split('/');
+  if (segments.isEmpty || segments.length > 2) return false;
+  final safeSegment = RegExp(r'^[A-Za-z0-9_.\-\u0600-\u06FF]+$');
+  return segments.every((segment) =>
+      segment.isNotEmpty &&
+      segment != '.' &&
+      segment != '..' &&
+      safeSegment.hasMatch(segment));
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SakinahApp());
@@ -494,6 +513,9 @@ class AudioLibrary {
   static Future<File> adhanFile() async => File('${(await _dir()).path}/adhan.ogg');
 
   static Future<File> reciterDir(String edition) async {
+    if (!isSafeReciterEdition(edition)) {
+      throw const FormatException('معرّف القارئ غير صالح.');
+    }
     final dir = Directory('${(await _dir()).path}/recitations/$edition');
     if (!await dir.exists()) await dir.create(recursive: true);
     return File('${dir.path}/.folder');
@@ -588,16 +610,24 @@ class AudioLibrary {
     File destination, {
     void Function(int received, int? total)? onProgress,
   }) async {
+    if (!isSecureAudioUrl(url)) {
+      throw const FormatException('مصدر الملف الصوتي يجب أن يستخدم HTTPS صالحاً.');
+    }
+    const maxAudioBytes = 120 * 1024 * 1024;
+    final sourceUri = Uri.parse(url);
     await destination.parent.create(recursive: true);
     final partial = File('${destination.path}.part');
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 25);
     try {
       for (var attempt = 0; attempt < 2; attempt++) {
         var existing = await partial.exists() ? await partial.length() : 0;
-        final request = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 35));
+        if (existing > maxAudioBytes) {
+          await partial.delete();
+          existing = 0;
+        }
+        final request = await client.getUrl(sourceUri).timeout(const Duration(seconds: 35));
         if (existing > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
         final response = await request.close().timeout(const Duration(minutes: 5));
-
         if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable && existing > 0) {
           await partial.delete();
           continue;
@@ -610,13 +640,22 @@ class AudioLibrary {
         final total = response.contentLength >= 0
             ? response.contentLength + (append ? existing : 0)
             : null;
+        if (response.contentLength > maxAudioBytes ||
+            (total != null && total > maxAudioBytes)) {
+          await response.drain<void>();
+          if (await partial.exists()) await partial.delete();
+          throw const FormatException('حجم الملف الصوتي يتجاوز الحد المسموح به (120 ميجابايت).');
+        }
         var received = existing;
         onProgress?.call(received, total);
         final sink = partial.openWrite(mode: append ? FileMode.append : FileMode.write);
         try {
           await for (final chunk in response) {
-            sink.add(chunk);
             received += chunk.length;
+            if (received > maxAudioBytes) {
+              throw const FormatException('حجم الملف الصوتي تجاوز الحد المسموح به (120 ميجابايت).');
+            }
+            sink.add(chunk);
             onProgress?.call(received, total);
           }
           await sink.flush();

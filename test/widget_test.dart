@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sakinah/assistant.dart';
 import 'package:sakinah/data.dart';
 import 'package:sakinah/extra_pages.dart';
 import 'package:sakinah/hadith_library.dart';
@@ -99,6 +100,29 @@ void main() {
     expect(app.ApprovedPrayerSchedule.nextPrayer(DateTime(2026, 11, 22, 4, 20)).key, 'الفجر');
     expect(app.ApprovedPrayerSchedule.nextPrayer(DateTime(2026, 11, 22, 17, 30)).key, 'العشاء');
     expect(app.ApprovedPrayerSchedule.nextPrayer(DateTime(2026, 11, 22, 20, 0)).key, 'الفجر');
+  });
+
+  test('Optional AI endpoint refuses cleartext and credential-bearing URLs', () {
+    expect(isSecureSakinaAiEndpoint('https://api.example.com/answer'), isTrue);
+    expect(isSecureSakinaAiEndpoint('http://api.example.com/answer'), isFalse);
+    expect(isSecureSakinaAiEndpoint('https:///answer'), isFalse);
+    expect(isSecureSakinaAiEndpoint('https://user:pass@api.example.com/answer'), isFalse);
+    expect(isSecureSakinaAiEndpoint('https://api.example.com/answer#fragment'), isFalse);
+  });
+
+  test('Audio downloads require HTTPS and reject embedded credentials', () {
+    expect(app.isSecureAudioUrl('https://cdn.example.com/audio.mp3'), isTrue);
+    expect(app.isSecureAudioUrl('http://cdn.example.com/audio.mp3'), isFalse);
+    expect(app.isSecureAudioUrl('https:///audio.mp3'), isFalse);
+    expect(app.isSecureAudioUrl('https://user:pass@cdn.example.com/audio.mp3'), isFalse);
+  });
+
+  test('Reciter cache paths reject traversal and unsafe path segments', () {
+    expect(app.isSafeReciterEdition('ar.alafasy'), isTrue);
+    expect(app.isSafeReciterEdition('mp3quran_v4_reader/riwayah'), isTrue);
+    expect(app.isSafeReciterEdition('../outside'), isFalse);
+    expect(app.isSafeReciterEdition('reader/../../outside'), isFalse);
+    expect(app.isSafeReciterEdition(r'reader\outside'), isFalse);
   });
 
   test('Hadith library module and app identity assets are present', () {
