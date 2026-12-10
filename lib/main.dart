@@ -1974,7 +1974,7 @@ class _HadithDuaPageState extends State<HadithDuaPage> {
           indicatorColor: Color(0xFF55C58A),
           labelColor: Color(0xFF75D69D),
           unselectedLabelColor: Colors.white60,
-          tabs: [Tab(icon: Icon(Icons.library_books_rounded), text: 'المكتبة الشاملة'), Tab(icon: Icon(Icons.volunteer_activism_rounded), text: 'أدعية'), Tab(icon: Icon(Icons.auto_stories_rounded), text: 'مختارات')],
+          tabs: [Tab(icon: Icon(Icons.library_books_rounded), text: 'مكتبة الحديث'), Tab(icon: Icon(Icons.volunteer_activism_rounded), text: 'الأدعية'), Tab(icon: Icon(Icons.auto_stories_rounded), text: 'أحاديث مختارة')],
         ),
       ),
       body: const TabBarView(children: [HadithLibraryPage(), _DuaCatalog(), _HadithCatalog()]),
