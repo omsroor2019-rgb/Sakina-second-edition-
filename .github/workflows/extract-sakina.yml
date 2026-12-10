@@ -1,0 +1,106 @@
+name: Extract SAKINA project ZIP
+
+on:
+  push:
+    paths:
+      - 'SAKINA-2.3.0-HADITH-AUDIO-SOURCE.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extract-sakina-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  extract-project:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Verify ZIP and safely extract project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP_PATH="SAKINA-2.3.0-HADITH-AUDIO-SOURCE.zip"
+          test -f "$ZIP_PATH" || {
+            echo "ERROR: $ZIP_PATH was not found in the repository root."
+            exit 1
+          }
+
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+          import tempfile
+
+          archive = Path("SAKINA-2.3.0-HADITH-AUDIO-SOURCE.zip")
+          expected_root = "Sakina-second-edition--main"
+
+          with tempfile.TemporaryDirectory(prefix="sakina-unpack-") as tmp:
+              temp_root = Path(tmp)
+              with ZipFile(archive) as zf:
+                  for info in zf.infolist():
+                      name = PurePosixPath(info.filename)
+                      # Reject absolute paths, parent traversal and Windows-style paths.
+                      if name.is_absolute() or ".." in name.parts or "\\" in info.filename:
+                          raise SystemExit(f"Unsafe ZIP entry: {info.filename}")
+                      if not name.parts:
+                          continue
+                      # Do not extract symbolic links from the archive.
+                      unix_mode = (info.external_attr >> 16) & 0o170000
+                      if unix_mode == 0o120000:
+                          raise SystemExit(f"Symbolic link is not allowed: {info.filename}")
+
+                      target = temp_root.joinpath(*name.parts)
+                      if info.is_dir():
+                          target.mkdir(parents=True, exist_ok=True)
+                      else:
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          with zf.open(info) as src, target.open("wb") as dst:
+                              shutil.copyfileobj(src, dst)
+
+              project_root = temp_root / expected_root
+              if not (project_root / "pubspec.yaml").is_file():
+                  raise SystemExit(
+                      f"The expected Flutter project was not found: {expected_root}/pubspec.yaml"
+                  )
+
+              # Merge the contents of the ZIP's single top-level folder into the repo root.
+              # This also copies hidden files and directories such as .github and .gitignore.
+              for item in project_root.iterdir():
+                  destination = Path.cwd() / item.name
+                  if item.is_dir():
+                      shutil.copytree(item, destination, dirs_exist_ok=True)
+                  else:
+                      destination.parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copy2(item, destination)
+
+          print("SAKINA project files were extracted into the repository root.")
+          PY
+
+      - name: Commit extracted project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+
+          # GitHub blocks GitHub App tokens from pushing workflow files
+          # unless the App has the separate "Workflows: write" permission.
+          # Leave the bundled Android workflow in the runner workspace so it
+          # can be added manually through the GitHub web UI after extraction.
+          git restore --staged -- .github/workflows/build-android.yml || true
+
+          if git diff --cached --quiet; then
+            echo "No extracted file changes to commit."
+            exit 0
+          fi
+
+          git commit -m "Extract SAKINA 2.3.0 project from ZIP"
+          git push
