@@ -40,7 +40,8 @@ bool isSecureAudioUrl(String value) {
   return uri != null &&
       uri.scheme.toLowerCase() == 'https' &&
       uri.host.isNotEmpty &&
-      uri.userInfo.isEmpty;
+      uri.userInfo.isEmpty &&
+      !uri.hasFragment;
 }
 
 bool isSafeReciterEdition(String edition) {
@@ -577,9 +578,11 @@ class AudioLibrary {
     try {
       final url = await resolveSurahAudioUrl(surah, edition, refresh: true);
       client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-      final request = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 15));
-      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-3');
-      final response = await request.close().timeout(const Duration(seconds: 18));
+      final response = await _secureGet(
+        client,
+        Uri.parse(url),
+        rangeHeader: 'bytes=0-3',
+      );
       final chunk = await response.first.timeout(const Duration(seconds: 12));
       final bytes = chunk.take(4).toList();
       final mime = response.headers.contentType?.mimeType.toLowerCase() ?? '';
@@ -601,6 +604,40 @@ class AudioLibrary {
     } finally {
       client?.close(force: true);
     }
+  }
+
+  static Future<HttpClientResponse> _secureGet(
+    HttpClient client,
+    Uri initialUri, {
+    String? rangeHeader,
+  }) async {
+    var uri = initialUri;
+    for (var redirect = 0; redirect <= 3; redirect++) {
+      if (!isSecureAudioUrl(uri.toString())) {
+        throw const FormatException('تم رفض تحويل ملف الصوت إلى رابط غير آمن.');
+      }
+      final request = await client.getUrl(uri).timeout(const Duration(seconds: 35));
+      request.followRedirects = false;
+      if (rangeHeader != null) {
+        request.headers.set(HttpHeaders.rangeHeader, rangeHeader);
+      }
+      final response = await request.close().timeout(const Duration(minutes: 5));
+      const redirectCodes = {
+        HttpStatus.movedPermanently,
+        HttpStatus.found,
+        HttpStatus.seeOther,
+        HttpStatus.temporaryRedirect,
+        HttpStatus.permanentRedirect,
+      };
+      if (!redirectCodes.contains(response.statusCode)) return response;
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      await response.drain<void>();
+      if (location == null || redirect == 3) {
+        throw const HttpException('تجاوز مصدر الصوت عدد التحويلات المسموح به.');
+      }
+      uri = uri.resolve(location);
+    }
+    throw const HttpException('تعذر إكمال تحويل مصدر الصوت.');
   }
 
   /// Downloads into a .part file. If a previous download was interrupted,
@@ -625,9 +662,11 @@ class AudioLibrary {
           await partial.delete();
           existing = 0;
         }
-        final request = await client.getUrl(sourceUri).timeout(const Duration(seconds: 35));
-        if (existing > 0) request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
-        final response = await request.close().timeout(const Duration(minutes: 5));
+        final response = await _secureGet(
+          client,
+          sourceUri,
+          rangeHeader: existing > 0 ? 'bytes=$existing-' : null,
+        );
         if (response.statusCode == HttpStatus.requestedRangeNotSatisfiable && existing > 0) {
           await partial.delete();
           continue;

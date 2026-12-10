@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'data.dart';
 import 'islamic_content.dart';
@@ -33,6 +34,48 @@ class AssistantPage extends StatefulWidget {
 }
 
 class _AssistantPageState extends State<AssistantPage> {
+  static const _remoteConsentKey = 'sakina_ai_remote_consent_host';
+
+  Future<bool> _confirmRemoteConsent(Uri endpoint) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getString(_remoteConsentKey) == endpoint.host) return true;
+    if (!mounted) return false;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('إرسال السؤال إلى خادم خارجي؟'),
+        content: Text(
+          'عند الموافقة سيُرسل نص سؤالك ومقاطع المصادر المطابقة إلى خادم HTTPS على النطاق ${endpoint.host}. '
+          'لن يُرسل موقعك أو ملفاتك المحلية. يمكنك المتابعة بالبحث المحلي دون إرسال أي شيء.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('البحث على الجهاز فقط'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('أوافق على الإرسال'),
+          ),
+        ],
+      ),
+    );
+    if (accepted == true) {
+      await prefs.setString(_remoteConsentKey, endpoint.host);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _revokeRemoteConsent() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_remoteConsentKey);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم إلغاء موافقة الإرسال الخارجي.')),
+      );
+    }
+  }
   static const endpoint = String.fromEnvironment('SAKINA_AI_ENDPOINT');
 
   Uri? get _secureEndpoint =>
@@ -108,10 +151,13 @@ class _AssistantPageState extends State<AssistantPage> {
         ? 'لم أجد نصاً موثقاً مطابقاً في المكتبة المحلية. جرّب كلمات أكثر تحديداً أو نزّل كتاب الحديث المطلوب من المكتبة. لن أخمّن في مسألة دينية لا أملك لها مرجعاً.'
         : 'وجدت نصوصاً قريبة من سؤالك في مكتبة سكينة. الوضع الافتراضي هو بحث واسترجاع محلي للمصادر، وليس نموذجاً توليدياً أو فتوى. اقرأ النصوص ومراجعها أدناه.';
     final secureEndpoint = _secureEndpoint;
-    if (secureEndpoint != null) {
+    if (secureEndpoint != null &&
+        await _confirmRemoteConsent(secureEndpoint)) {
       final client = http.Client();
       try {
         final request = http.Request('POST', secureEndpoint)
+          ..followRedirects = false
+          ..maxRedirects = 0
           ..headers.addAll(const {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
@@ -160,6 +206,12 @@ class _AssistantPageState extends State<AssistantPage> {
 
   @override Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('مساعد سكينة الذكي'), actions: [
+      if (_secureEndpoint != null)
+        IconButton(
+          tooltip: 'إلغاء موافقة الإرسال الخارجي',
+          onPressed: _revokeRemoteConsent,
+          icon: const Icon(Icons.shield_outlined),
+        ),
       IconButton(onPressed: sending ? null : () => setState(() {
         messages..clear()..add(const _ChatMessage(false, 'بدأنا محادثة جديدة. اسأل عن ذكر أو حديث أو دعاء.'));
       }), icon: const Icon(Icons.delete_sweep_outlined)),
@@ -174,7 +226,7 @@ class _AssistantPageState extends State<AssistantPage> {
                 ? 'بحث موثق يعمل دون إنترنت بعد تنزيل المكتبة · التوليد الحواري يحتاج خادماً آمناً'
                 : _secureEndpoint == null
                     ? 'تم تعطيل الاتصال الخارجي: عنوان الخادم يجب أن يستخدم HTTPS صالحاً.'
-                    : 'مساعد مرتبط بخادم HTTPS مع سياق من مصادر سكينة',
+                    : 'الإرسال إلى خادم HTTPS يتطلب موافقتك المسبقة.',
             style: const TextStyle(color: Colors.white70, fontSize: 11, height: 1.5),
           )),
         ])),

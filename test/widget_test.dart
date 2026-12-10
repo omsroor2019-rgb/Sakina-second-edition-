@@ -110,6 +110,14 @@ void main() {
     expect(isSecureSakinaAiEndpoint('https://api.example.com/answer#fragment'), isFalse);
   });
 
+  test('Optional AI endpoint accepts only valid HTTPS origins', () {
+    expect(isSecureSakinaAiEndpoint('https://api.example.com/answer'), isTrue);
+    expect(isSecureSakinaAiEndpoint('http://api.example.com/answer'), isFalse);
+    expect(isSecureSakinaAiEndpoint('https:///answer'), isFalse);
+    expect(isSecureSakinaAiEndpoint('https://user:pass@api.example.com/answer'), isFalse);
+    expect(isSecureSakinaAiEndpoint('https://api.example.com/answer#fragment'), isFalse);
+  });
+
   test('Audio downloads require HTTPS and reject embedded credentials', () {
     expect(app.isSecureAudioUrl('https://cdn.example.com/audio.mp3'), isTrue);
     expect(app.isSecureAudioUrl('http://cdn.example.com/audio.mp3'), isFalse);
