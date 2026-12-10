@@ -7,9 +7,139 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'data.dart';
+
 const Color _hadithGreen = Color(0xFF16B94F);
 const Color _hadithGold = Color(0xFFD6B56D);
 const Color _hadithSurface = Color(0xFF101512);
+
+
+bool _hasArabicText(String value) => RegExp(r'[\u0600-\u06FF]').hasMatch(value);
+
+String _normalizeEnglishLabel(String value) => value
+    .toLowerCase()
+    .replaceAll(RegExp(r'[_-]+'), ' ')
+    .replaceAll(RegExp(r"[^a-z0-9 ]"), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+const Map<String, String> _arabicChapterNames = {
+  'revelation': 'بدء الوحي',
+  'belief': 'الإيمان',
+  'faith': 'الإيمان',
+  'knowledge': 'العلم',
+  'ablutions wudu': 'الوضوء',
+  'ablutions': 'الوضوء',
+  'wudu': 'الوضوء',
+  'bathing ghusl': 'الغسل',
+  'bathing': 'الغسل',
+  'ghusl': 'الغسل',
+  'menstrual periods': 'الحيض',
+  'menstruation': 'الحيض',
+  'dry ablution tayammum': 'التيمم',
+  'tayammum': 'التيمم',
+  'prayers salat': 'الصلاة',
+  'prayers': 'الصلاة',
+  'salat': 'الصلاة',
+  'times of the prayers': 'مواقيت الصلاة',
+  'call to prayers adhaan': 'الأذان',
+  'call to prayers': 'الأذان',
+  'adhaan': 'الأذان',
+  'friday prayer': 'الجمعة',
+  'fear prayer': 'صلاة الخوف',
+  'two festivals eids': 'العيدين',
+  'two festivals': 'العيدين',
+  'witr prayer': 'الوتر',
+  'invoking allah for rain istisqaa': 'الاستسقاء',
+  'invoking allah for rain': 'الاستسقاء',
+  'eclipses': 'الكسوف',
+  'prostration during recital of quran': 'سجود القرآن',
+  'shortening the prayers at taqseer': 'تقصير الصلاة',
+  'shortening the prayers': 'تقصير الصلاة',
+  'prayer at night tahajjud': 'التهجد',
+  'prayer at night': 'التهجد',
+  'actions while praying': 'العمل في الصلاة',
+  'forgetfulness': 'السهو',
+  'funerals': 'الجنائز',
+  'zakah': 'الزكاة',
+  'zakat': 'الزكاة',
+  'pilgrimage hajj': 'الحج',
+  'pilgrimage': 'الحج',
+  'hajj': 'الحج',
+  'umrah': 'العمرة',
+  'fasting': 'الصيام',
+  'tarawih': 'صلاة التراويح',
+  'night of power': 'ليلة القدر',
+  'retiring to a mosque for prayer': 'الاعتكاف',
+  'sales and trade': 'البيوع',
+  'sales': 'البيوع',
+  'loans': 'القروض',
+  'gifts': 'الهبات',
+  'marriage': 'النكاح',
+  'divorce': 'الطلاق',
+  'food': 'الأطعمة',
+  'hunting': 'الصيد',
+  'sacrifice': 'الأضاحي',
+  'medicine': 'الطب',
+  'clothing': 'اللباس',
+  'good manners': 'الأدب',
+  'manners': 'الأدب',
+  'oaths': 'الأيمان والنذور',
+  'judgments': 'الأحكام',
+  'peace': 'السلام',
+  'asking permission': 'الاستئذان',
+  'invocations': 'الدعوات',
+  'supplications': 'الدعاء',
+  'heart softeners': 'الرقاق',
+  'divine oneness': 'التوحيد',
+  'monotheism': 'التوحيد',
+  'oneness of allah': 'التوحيد',
+  'interpretation of dreams': 'تعبير الرؤيا',
+  'dreams': 'تعبير الرؤيا',
+  'medicine and remedies': 'الطب',
+  'virtues': 'الفضائل',
+  'merits': 'الفضائل',
+};
+
+const Map<String, String> _arabicTopicNames = {
+  'faith': 'الإيمان', 'belief': 'الإيمان', 'iman': 'الإيمان',
+  'prayer': 'الصلاة', 'salah': 'الصلاة', 'salat': 'الصلاة',
+  'quran': 'القرآن الكريم', 'knowledge': 'العلم', 'ilm': 'العلم',
+  'charity': 'الصدقة والزكاة', 'zakat': 'الزكاة',
+  'fasting': 'الصيام', 'sawm': 'الصيام', 'hajj': 'الحج',
+  'pilgrimage': 'الحج', 'manners': 'الأخلاق والآداب',
+  'akhlaq': 'الأخلاق والآداب', 'patience': 'الصبر', 'sabr': 'الصبر',
+  'forgiveness': 'المغفرة', 'mercy': 'الرحمة',
+  'repentance': 'التوبة', 'tawbah': 'التوبة', 'sincerity': 'الإخلاص',
+  'purification': 'الطهارة', 'taharah': 'الطهارة',
+  'family': 'الأسرة', 'marriage': 'الزواج', 'trade': 'البيع والمعاملات',
+  'duaa': 'الدعاء', 'supplication': 'الدعاء',
+};
+
+String _arabicChapterTitle(Map<String, dynamic> item) {
+  for (final key in const ['title_ar', 'arabic_title', 'name_ar', 'title', 'name']) {
+    final value = (item[key] ?? '').toString().trim();
+    if (value.isNotEmpty && _hasArabicText(value)) return value;
+  }
+  final raw = (item['title'] ?? item['name'] ?? item['slug'] ?? '').toString();
+  final normalized = _normalizeEnglishLabel(raw);
+  final translated = _arabicChapterNames[normalized];
+  if (translated != null) return translated;
+  final slug = _normalizeEnglishLabel((item['slug'] ?? item['code'] ?? '').toString());
+  if (_arabicChapterNames.containsKey(slug)) return _arabicChapterNames[slug]!;
+  final number = (item['number'] ?? item['id'] ?? item['slug'] ?? '').toString().trim();
+  return number.isEmpty ? 'باب من أبواب الكتاب' : 'الباب رقم $number';
+}
+
+String _arabicTopicTitle(Map<String, dynamic> item, int index) {
+  for (final key in const ['title_ar', 'arabic_title', 'name_ar', 'title', 'name']) {
+    final value = (item[key] ?? '').toString().trim();
+    if (value.isNotEmpty && _hasArabicText(value)) return value;
+  }
+  final slug = (item['slug'] ?? item['code'] ?? item['id'] ?? item['title'] ?? item['name'] ?? '').toString();
+  final normalized = _normalizeEnglishLabel(slug);
+  return _arabicTopicNames[normalized] ?? 'موضوع إسلامي ${index + 1}';
+}
 
 class HadithBookInfo {
   final String slug;
@@ -395,6 +525,8 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
   bool _downloading = false;
   String? _error;
   String? _status;
+  String _featuredCategory = 'الكل';
+  bool _showAllFeatured = false;
 
   Future<void> _downloadSelectedBook() async {
     final selected = _book;
@@ -461,9 +593,12 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
   void dispose() { _searchController.dispose(); super.dispose(); }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    final localFeatured = hadiths.where((item) =>
+      _featuredCategory == 'الكل' || item.category == _featuredCategory).toList();
+    return Scaffold(
     appBar: AppBar(
-      title: const Text('مكتبة الحديث الشاملة'),
+      title: const Text('مكتبة الحديث العربية'),
       actions: [
         IconButton(
           tooltip: 'تصفح موضوعات الحديث',
@@ -493,7 +628,69 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
             Text('ابحث في النصوص العربية المتاحة من صحيح البخاري وصحيح مسلم والسنن الأربعة، مع رقم الحديث والباب والراوي ودرجة الحديث ومصدر الحكم عند توفرها.', style: TextStyle(color: Colors.white70, height: 1.75)),
           ]),
         ),
+
         const SizedBox(height: 15),
+        Card(
+          color: _hadithSurface,
+          child: Padding(
+            padding: const EdgeInsets.all(15),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.auto_stories_rounded, color: _hadithGold),
+                SizedBox(width: 8),
+                Expanded(child: Text('زاد المكتبة · أحاديث مختارة', style: TextStyle(color: _hadithGold, fontWeight: FontWeight.w900, fontSize: 16))),
+              ]),
+              const SizedBox(height: 5),
+              Text('${hadiths.length} حديثاً عربياً مختاراً مع مراجعها، متاحاً للقراءة دون تنزيل الكتب.', style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.6)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 7, runSpacing: 7, children: [
+                for (final category in hadithCategories)
+                  ChoiceChip(
+                    label: Text(category),
+                    selected: _featuredCategory == category,
+                    onSelected: (_) => setState(() => _featuredCategory = category),
+                    selectedColor: const Color(0xFF145B39),
+                    backgroundColor: const Color(0xFF18221C),
+                    labelStyle: TextStyle(color: _featuredCategory == category ? Colors.white : Colors.white70, fontSize: 11),
+                  ),
+              ]),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final item in localFeatured.take(_showAllFeatured ? localFeatured.length : 5))
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(item.category, style: const TextStyle(color: Color(0xFF75D69D), fontWeight: FontWeight.w800, fontSize: 11)),
+                const SizedBox(height: 8),
+                SelectableText(item.text, textDirection: TextDirection.rtl, textAlign: TextAlign.justify, style: const TextStyle(color: Colors.white, height: 1.9, fontSize: 17)),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(child: Text(item.source, textDirection: TextDirection.rtl, style: const TextStyle(color: _hadithGold, fontSize: 11, height: 1.5))),
+                  IconButton(
+                    tooltip: 'نسخ الحديث ومرجعه',
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: '${item.text}\n${item.source}'));
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم نسخ الحديث ومرجعه')));
+                    },
+                    icon: const Icon(Icons.copy_rounded, color: Colors.white60, size: 18),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+        if (localFeatured.length > 5)
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _showAllFeatured = !_showAllFeatured),
+              icon: Icon(_showAllFeatured ? Icons.expand_less : Icons.expand_more),
+              label: Text(_showAllFeatured ? 'عرض مختصر' : 'عرض جميع المختارات (${localFeatured.length})'),
+            ),
+          ),
+        const SizedBox(height: 12),
         DropdownButtonFormField<String?>(
           value: _book,
           isExpanded: true,
@@ -511,7 +708,7 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => _search(),
           decoration: InputDecoration(
-            hintText: 'ابحث بلفظ الحديث أو الراوي أو رقم مثل: bukhari 1',
+            hintText: 'ابحث بلفظ الحديث أو الراوي أو رقم مثل: البخاري 1',
             prefixIcon: const Icon(Icons.search_rounded),
             filled: true,
             fillColor: _hadithSurface,
@@ -565,7 +762,8 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
         const Text('يمكن تنزيل كل كتاب كاملاً على حدة ليصبح البحث والقراءة متاحين دون إنترنت. مصدر التنزيل: fawazahmed0/hadith-api؛ لا تُعرض درجة للحديث إذا لم يوفرها سجل المصدر. قد توجد فروق بين أرقام وترتيب الروايات والطبعات، لذلك لا يُعد هذا بديلاً عن مراجعة طبعة محققة.', style: TextStyle(color: Colors.white54, fontSize: 11, height: 1.7)),
       ],
     ),
-  );
+    );
+  }
 }
 
 class _HadithSearchResultTile extends StatelessWidget {
@@ -577,8 +775,9 @@ class _HadithSearchResultTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final book = (item['book_slug'] ?? item['collection_slug'] ?? item['book'] ?? item['collection'] ?? '').toString();
     final number = (item['number'] ?? item['hadith_number'] ?? item['printed_number'] ?? item['hadith_no'] ?? '').toString();
-    final reference = (item['reference'] ?? '${HadithLibraryApi.bookName(book)} $number').toString();
-    final preview = (item['snippet'] ?? item['match'] ?? item['arabic'] ?? item['text'] ?? '').toString();
+    final reference = '${HadithLibraryApi.bookName(book)} · الحديث رقم ${number.isEmpty ? '—' : number}';
+    final rawPreview = (item['snippet'] ?? item['match'] ?? item['arabic'] ?? item['text'] ?? '').toString();
+    final preview = _hasArabicText(rawPreview) ? rawPreview : 'افتح لعرض نص الحديث باللغة العربية.';
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(17),
@@ -635,7 +834,7 @@ class _HadithBooksPageState extends State<HadithBooksPage> {
   }
 
   String _chapterSlug(Map<String, dynamic> item) => (item['slug'] ?? item['number'] ?? item['id'] ?? '').toString();
-  String _chapterTitle(Map<String, dynamic> item) => (item['title_ar'] ?? item['title'] ?? item['name'] ?? 'باب ${_chapterSlug(item)}').toString();
+  String _chapterTitle(Map<String, dynamic> item) => _arabicChapterTitle(item);
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -707,7 +906,7 @@ class _HadithChapterPageState extends State<HadithChapterPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text((widget.chapter['title'] ?? widget.chapter['title_ar'] ?? 'أحاديث الباب').toString())),
+    appBar: AppBar(title: Text(_arabicChapterTitle(widget.chapter))),
     body: _loading
         ? const Center(child: CircularProgressIndicator(color: _hadithGreen))
         : _error != null
@@ -753,7 +952,10 @@ class _HadithTopicsPageState extends State<HadithTopicsPage> {
       final response = await HadithLibraryApi.topics();
       if (!mounted) return;
       setState(() {
-        _topics = HadithLibraryApi._findList(response).map(HadithLibraryApi._asMap).where((item) => item.isNotEmpty).toList();
+        _topics = HadithLibraryApi._findList(response)
+            .map(HadithLibraryApi._asMap)
+            .where((item) => item.isNotEmpty)
+            .toList();
         _loading = false;
       });
     } catch (error) {
@@ -765,35 +967,59 @@ class _HadithTopicsPageState extends State<HadithTopicsPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('موضوعات الأحاديث')),
-    body: _loading
-        ? const Center(child: CircularProgressIndicator(color: _hadithGreen))
-        : _error != null
-            ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(_error!, textAlign: TextAlign.center)))
-            : _topics.isEmpty
-                ? const Center(child: Text('لم يرجع المصدر موضوعات متاحة حالياً.'))
-                : ListView(padding: const EdgeInsets.all(16), children: [
-                    const Text('اختر موضوعاً لعرض الأحاديث المرتبطة به وفق فهرس المصدر.', style: TextStyle(color: Colors.white60, height: 1.6)),
-                    const SizedBox(height: 10),
-                    for (final item in _topics)
-                      Card(child: ListTile(
-                        leading: const Icon(Icons.category_rounded, color: _hadithGold),
-                        title: Text((item['title_ar'] ?? item['title'] ?? item['name'] ?? 'موضوع حديثي').toString()),
-                        subtitle: Text((item['hadith_count'] ?? item['count'] ?? '').toString()),
-                        trailing: const Icon(Icons.chevron_left, color: _hadithGreen),
-                        onTap: () {
-                          final slug = (item['slug'] ?? item['code'] ?? item['id'] ?? '').toString();
-                          if (slug.isEmpty) return;
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => HadithTopicPage(slug: slug, title: (item['title_ar'] ?? item['title'] ?? item['name'] ?? 'موضوع الحديث').toString())));
-                        },
-                      )),
-                  ]),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        const Text('تصفح الأحاديث حسب الموضوع، حتى دون اتصال بالإنترنت.', style: TextStyle(color: Colors.white70, height: 1.7)),
+        const SizedBox(height: 12),
+        const Text('موضوعات جاهزة داخل التطبيق', style: TextStyle(color: Color(0xFF75D69D), fontWeight: FontWeight.w900, fontSize: 16)),
+        const SizedBox(height: 6),
+        for (final category in hadithCategories.skip(1))
+          Card(child: ListTile(
+            leading: const CircleAvatar(backgroundColor: _hadithSurface, child: Icon(Icons.bookmark_rounded, color: _hadithGold)),
+            title: Text(category, style: const TextStyle(fontWeight: FontWeight.w800)),
+            subtitle: Text('${hadiths.where((item) => item.category == category).length} أحاديث مختارة'),
+            trailing: const Icon(Icons.chevron_left, color: _hadithGreen),
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => HadithTopicPage(slug: '', title: category, localCategory: category),
+            )),
+          )),
+        const SizedBox(height: 12),
+        const Text('فهرس الموضوعات الموسّع', style: TextStyle(color: Color(0xFF75D69D), fontWeight: FontWeight.w900, fontSize: 16)),
+        if (_loading) const Padding(padding: EdgeInsets.all(18), child: Center(child: CircularProgressIndicator(color: _hadithGreen))),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text('تعذّر تحديث الفهرس من المصدر حالياً. الموضوعات الجاهزة أعلاه ما زالت متاحة.\n${_error!}', style: const TextStyle(color: Colors.orangeAccent, height: 1.6, fontSize: 12)),
+          ),
+        for (final entry in _topics.asMap().entries)
+          Card(child: ListTile(
+            leading: const Icon(Icons.category_rounded, color: _hadithGold),
+            title: Text(_arabicTopicTitle(entry.value, entry.key)),
+            subtitle: Text('${entry.value['hadith_count'] ?? entry.value['count'] ?? '—'} حديثاً في فهرس المصدر'),
+            trailing: const Icon(Icons.chevron_left, color: _hadithGreen),
+            onTap: () {
+              final item = entry.value;
+              final slug = (item['slug'] ?? item['code'] ?? item['id'] ?? '').toString();
+              if (slug.isEmpty) return;
+              final title = _arabicTopicTitle(item, entry.key);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => HadithTopicPage(slug: slug, title: title)));
+            },
+          )),
+        if (!_loading && _topics.isEmpty && _error == null)
+          const Padding(padding: EdgeInsets.all(12), child: Text('لا توجد موضوعات موسّعة متاحة حالياً؛ استخدم الموضوعات الجاهزة أعلاه.', style: TextStyle(color: Colors.white60))),
+        const SizedBox(height: 12),
+        const Text('الأحاديث المحلية المختارة مرفقة بمراجع الكتب وأرقام الروايات كما هي في قاعدة محتوى التطبيق.', style: TextStyle(color: Colors.white54, fontSize: 11, height: 1.7)),
+      ],
+    ),
   );
 }
 
 class HadithTopicPage extends StatefulWidget {
   final String slug;
   final String title;
-  const HadithTopicPage({super.key, required this.slug, required this.title});
+  final String? localCategory;
+  const HadithTopicPage({super.key, required this.slug, required this.title, this.localCategory});
   @override
   State<HadithTopicPage> createState() => _HadithTopicPageState();
 }
@@ -806,7 +1032,11 @@ class _HadithTopicPageState extends State<HadithTopicPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.localCategory == null) {
+      _load();
+    } else {
+      _loading = false;
+    }
   }
 
   Future<void> _load() async {
@@ -827,25 +1057,47 @@ class _HadithTopicPageState extends State<HadithTopicPage> {
   String _number(Map<String, dynamic> item) => (item['number'] ?? item['hadith_number'] ?? item['printed_number'] ?? item['hadith_no'] ?? '').toString();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.title)),
-    body: _loading
-        ? const Center(child: CircularProgressIndicator(color: _hadithGreen))
-        : _error != null
-            ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text(_error!, textAlign: TextAlign.center)))
-            : ListView(padding: const EdgeInsets.all(16), children: [
-                if (_items.isEmpty) const Text('لا توجد أحاديث مرتبطة بهذا الموضوع في استجابة المصدر.'),
-                for (final item in _items)
-                  Card(child: ListTile(
-                    title: Text((item['reference'] ?? '${HadithLibraryApi.bookName(_book(item))} ${_number(item)}').toString()),
-                    subtitle: Text((item['snippet'] ?? item['arabic'] ?? item['text'] ?? '').toString(), maxLines: 3, overflow: TextOverflow.ellipsis),
-                    trailing: const Icon(Icons.chevron_left, color: _hadithGreen),
-                    onTap: hadithApiBooks.any((book) => book.slug == _book(item)) && _number(item).isNotEmpty
-                        ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => HadithDetailPage(book: _book(item), number: _number(item))))
-                        : null,
-                  )),
-              ]),
-  );
+  Widget build(BuildContext context) {
+    final localItems = widget.localCategory == null
+        ? const <HadithItem>[]
+        : hadiths.where((item) => item.category == widget.localCategory).toList();
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator(color: _hadithGreen))
+          : widget.localCategory != null
+              ? ListView(padding: const EdgeInsets.all(16), children: [
+                  Text('${localItems.length} أحاديث مختارة في هذا الباب', style: const TextStyle(color: Color(0xFF75D69D), fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 10),
+                  for (final item in localItems)
+                    Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      SelectableText(item.text, textDirection: TextDirection.rtl, textAlign: TextAlign.justify, style: const TextStyle(color: Colors.white, height: 1.9, fontSize: 18)),
+                      const SizedBox(height: 10),
+                      Text(item.source, style: const TextStyle(color: _hadithGold, fontSize: 11, height: 1.6)),
+                    ]))),
+                ])
+              : _error != null
+                  ? Center(child: Padding(padding: const EdgeInsets.all(20), child: Text('تعذّر جلب أحاديث الموضوع من المصدر.\n${_error!}', textAlign: TextAlign.center)))
+                  : ListView(padding: const EdgeInsets.all(16), children: [
+                      if (_items.isEmpty) const Text('لا توجد أحاديث مرتبطة بهذا الموضوع في استجابة المصدر.'),
+                      for (final item in _items)
+                        Card(child: ListTile(
+                          title: Text('${HadithLibraryApi.bookName(_book(item))} · الحديث رقم ${_number(item).isEmpty ? '—' : _number(item)}'),
+                          subtitle: Text(
+                            _hasArabicText((item['snippet'] ?? item['arabic'] ?? item['text'] ?? '').toString())
+                                ? (item['snippet'] ?? item['arabic'] ?? item['text']).toString()
+                                : 'افتح لعرض نص الحديث باللغة العربية.',
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: const Icon(Icons.chevron_left, color: _hadithGreen),
+                          onTap: hadithApiBooks.any((book) => book.slug == _book(item)) && _number(item).isNotEmpty
+                              ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => HadithDetailPage(book: _book(item), number: _number(item))))
+                              : null,
+                        )),
+                    ]),
+    );
+  }
 }
 
 class HadithDetailPage extends StatefulWidget {
@@ -890,9 +1142,11 @@ class _HadithDetailPageState extends State<HadithDetailPage> {
     final grader = _asText(grade['grader']).isNotEmpty ? _asText(grade['grader']) : _asText(record['grader']);
     final basis = _asText(grade['basis']).isNotEmpty ? _asText(grade['basis']) : _asText(record['grade_basis']);
     final arabic = _asText(record['arabic'] ?? record['text_ar'] ?? record['matn']);
-    final reference = _asText(record['reference']).isEmpty
-        ? '${HadithLibraryApi.bookName(widget.book)} ${widget.number}'
-        : _asText(record['reference']);
+    final reference = '${HadithLibraryApi.bookName(widget.book)} · الحديث رقم ${widget.number}';
+    final chapterTitle = _arabicChapterTitle({
+      ...chapter,
+      'title': chapter['title'] ?? chapter['name'] ?? record['chapter_title'],
+    });
     final canonical = _asText(record['canonical']);
     final confirmed = record['confirmed_in_sources'];
     final allGraders = _map(grade['all_graders']);
@@ -924,9 +1178,9 @@ class _HadithDetailPageState extends State<HadithDetailPage> {
                       Text(reference, style: const TextStyle(color: _hadithGold, fontWeight: FontWeight.w900, fontSize: 17)),
                       const SizedBox(height: 8),
                       Text(HadithLibraryApi.bookName(widget.book), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                      if (_asText(chapter['title'] ?? chapter['title_ar'] ?? record['chapter_title']).isNotEmpty) ...[
+                      if (chapterTitle != 'باب من أبواب الكتاب') ...[
                         const SizedBox(height: 5),
-                        Text('الباب: ${_asText(chapter['title'] ?? chapter['title_ar'] ?? record['chapter_title'])}', style: const TextStyle(color: Colors.white70, height: 1.5)),
+                        Text('الباب: $chapterTitle', style: const TextStyle(color: Colors.white70, height: 1.5)),
                       ],
                     ]),
                   ),
