@@ -133,7 +133,7 @@ class PrayerAdhanScheduler {
 
   static Future<bool> hasOfflineAudio() async {
     final file = await audioFile();
-    return file.exists() && await file.length() > 1024;
+    return await file.exists() && await file.length() > 1024;
   }
 
   static Future<bool> canScheduleExactAlarms() async {
