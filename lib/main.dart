@@ -22,6 +22,7 @@ import 'hadith_library.dart';
 import 'global_prayer_engine.dart';
 import 'islamic_content.dart';
 import 'assistant.dart';
+import 'hijri_calendar.dart';
 
 const Color forest = Color(0xFF008D38);
 const Color deepGreen = Color(0xFF16B94F);
@@ -957,7 +958,7 @@ class _HomePageState extends State<HomePage> {
         _MosqueHeroCard(
           location: location,
           date: today,
-          hijriText: '${hijri.day} ${hijriMonths[hijri.month]} ${hijri.year} هـ',
+          hijriText: '${hijri.day} ${hijriMonths[hijri.month - 1]} ${hijri.year} هـ',
           onRead: () => _open(const QuranStandalonePage()),
           onListen: () => _open(const RecitersPage()),
         ),
