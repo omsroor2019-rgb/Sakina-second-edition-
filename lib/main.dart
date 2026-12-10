@@ -19,6 +19,9 @@ import 'data.dart';
 import 'extra_pages.dart';
 import 'mushaf_reader.dart';
 import 'hadith_library.dart';
+import 'global_prayer_engine.dart';
+import 'islamic_content.dart';
+import 'assistant.dart';
 
 const Color forest = Color(0xFF008D38);
 const Color deepGreen = Color(0xFF16B94F);
@@ -890,7 +893,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  String location = 'المكلا';
+  String location = 'موقعك الحالي';
   int tasbih = 0;
 
   static const featuredReciters = <String>[
@@ -913,7 +916,7 @@ class _HomePageState extends State<HomePage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      location = prefs.getString('city') ?? 'المكلا';
+      location = prefs.getString('city') ?? 'حدد موقعك';
       tasbih = prefs.getInt('tasbih') ?? 0;
     });
   }
@@ -978,7 +981,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const SizedBox(height: 14),
-        const _PrayerCountdownCard(),
+        const GlobalPrayerCountdownCard(),
         const SectionTitle('مساحتك الإيمانية'),
         GridView.count(
           shrinkWrap: true,
@@ -997,6 +1000,7 @@ class _HomePageState extends State<HomePage> {
             _HomeTile(icon: Icons.spa_rounded, title: 'السبحة', onTap: () => _open(const TasbihPage()), accent: forest),
             _HomeTile(icon: Icons.calendar_month_rounded, title: 'التقويم الهجري', onTap: () => _open(const HijriPage()), accent: gold),
             _HomeTile(icon: Icons.headphones_rounded, title: 'التلاوات', onTap: () => _open(const RecitersPage()), accent: forest),
+            _HomeTile(icon: Icons.auto_awesome_rounded, title: 'مساعد سكينة', onTap: () => _open(const AssistantPage()), accent: gold),
           ],
         ),
         const SectionTitle('ورد التسبيح اليومي'),
@@ -1502,63 +1506,10 @@ class ApprovedPrayerSchedule {
   }
 }
 
-class PrayerPage extends StatefulWidget {
+class PrayerPage extends StatelessWidget {
   const PrayerPage({super.key});
-  @override State<PrayerPage> createState() => _PrayerPageState();
-}
-
-class _PrayerPageState extends State<PrayerPage> {
-  Timer? refreshTimer;
-
   @override
-  void initState() {
-    super.initState();
-    refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    refreshTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final next = ApprovedPrayerSchedule.nextPrayer(now);
-    final times = ApprovedPrayerSchedule.forDate(now);
-    return ListView(
-      padding: EdgeInsets.fromLTRB(18, 18, 18, 28 + MediaQuery.of(context).padding.bottom),
-      children: [
-        const Text('مواقيت الصلاة', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: deepGreen)),
-        const SizedBox(height: 4),
-        const Text('المكلا · المواقيت المعتمدة يدوياً', style: TextStyle(color: Colors.white70)),
-        const SizedBox(height: 14),
-        _PrayerCountdownCard(compact: false),
-        const SectionTitle('مواقيت اليوم'),
-        for (final item in times)
-          Card(
-            child: ListTile(
-              leading: CircleAvatar(
-                backgroundColor: mint,
-                child: Icon(item.key == 'الشروق' ? Icons.wb_sunny_outlined : Icons.access_time_rounded,
-                    color: item.key == 'الشروق' ? gold : forest),
-              ),
-              title: Text(item.key, style: const TextStyle(fontWeight: FontWeight.bold)),
-              trailing: Text(ApprovedPrayerSchedule.format(item.value),
-                  style: const TextStyle(fontSize: 17, color: deepGreen, fontWeight: FontWeight.w900)),
-            ),
-          ),
-        const SizedBox(height: 10),
-        const Text(
-          'هذه هي المواقيت اليدوية التي اعتمدتها لسَكينة. تبقى ثابتة على الجهاز ولا تتغير بتغيير الموقع أو طريقة الحساب.',
-          style: TextStyle(color: Colors.white60, fontSize: 12, height: 1.7),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => const GlobalPrayerPage();
 }
 
 class _PrayerCountdownCard extends StatefulWidget {
@@ -1645,6 +1596,9 @@ class _AzkarPageState extends State<AzkarPage> {
   int count = 0;
   String selectedCategory = 'الكل';
   String searchQuery = '';
+  List<Zikr> _catalog = adhkar;
+  bool _catalogLoading = true;
+  String? _catalogError;
 
   @override
   void initState() {
@@ -1654,7 +1608,22 @@ class _AzkarPageState extends State<AzkarPage> {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    if (mounted) setState(() => count = prefs.getInt('tasbih') ?? 0);
+    var imported = <Zikr>[];
+    String? loadError;
+    try {
+      final seen = adhkar.map((item) => normalizeArabic(item.text)).toSet();
+      final downloaded = await HisnMuslimStore.load();
+      imported = downloaded.where((item) => seen.add(normalizeArabic(item.text))).toList();
+    } catch (error) {
+      loadError = 'تعذر تحميل المكتبة الموسعة. تحقق من الإنترنت ثم أعد المحاولة.';
+      debugPrint('Hisn al-Muslim load failed: $error');
+    }
+    if (mounted) setState(() {
+      count = prefs.getInt('tasbih') ?? 0;
+      _catalog = [...adhkar, ...imported];
+      _catalogLoading = false;
+      _catalogError = loadError;
+    });
   }
 
   String _countLabel(Zikr item) {
@@ -1665,18 +1634,25 @@ class _AzkarPageState extends State<AzkarPage> {
   @override
   Widget build(BuildContext context) {
     final query = normalizeArabic(searchQuery.trim());
-    final items = adhkar.where((item) =>
+    final items = _catalog.where((item) =>
       (selectedCategory == 'الكل' || item.category == selectedCategory) &&
       (query.isEmpty || normalizeArabic(item.title).contains(query) ||
        normalizeArabic(item.text).contains(query) || normalizeArabic(item.source).contains(query))).toList();
+    final categories = <String>{...adhkarCategories, ..._catalog.map((item) => item.category)}.toList();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
       children: [
         const Text('الأذكار', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: Colors.white)),
         const SizedBox(height: 5),
-        const Text('أذكار مأثورة مصنّفة بحسب وقتها ومناسبتها، مع ذكر المصدر.',
+        const Text('مكتبة موسعة من الأذكار المأثورة، مصنّفة بحسب المناسبة مع عرض مرجع المجموعة.',
           style: TextStyle(color: Colors.white70, height: 1.6)),
+        const SizedBox(height: 5),
+        Text(_catalogLoading ? 'يتم تجهيز المكتبة...' :
+          '${_catalog.length} نصاً · ${categories.length - 1} تصنيفاً · تُحفظ للعمل دون إنترنت',
+          style: const TextStyle(color: Color(0xFF83D9A5), fontSize: 12, fontWeight: FontWeight.w700)),
+        if (_catalogError != null) TextButton.icon(
+          onPressed: _load, icon: const Icon(Icons.cloud_download_outlined), label: const Text('إعادة تحميل مكتبة حصن المسلم')),
         const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(17),
@@ -1719,7 +1695,7 @@ class _AzkarPageState extends State<AzkarPage> {
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(children: [
-            for (final category in adhkarCategories)
+            for (final category in categories)
               Padding(
                 padding: const EdgeInsetsDirectional.only(end: 7),
                 child: ChoiceChip(
@@ -1737,6 +1713,7 @@ class _AzkarPageState extends State<AzkarPage> {
         ),
         const SizedBox(height: 8),
         Text('${items.length} أذكار في هذا التصنيف', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+        if (_catalogLoading) const Padding(padding: EdgeInsets.all(12), child: Center(child: CircularProgressIndicator(color: forest))),
         for (final item in items)
           Card(
             child: ListTile(
@@ -1969,6 +1946,7 @@ class MorePage extends StatelessWidget {
     _MoreTile(icon: Icons.download_for_offline_rounded, title: 'إدارة التنزيلات', subtitle: 'إدارة التلاوات المحفوظة على الجهاز', page: const AudioDownloadsPage()),
     _MoreTile(icon: Icons.volume_up, title: 'الأذان الكامل', subtitle: 'تشغيل وتنزيل الأذان للاستماع دون إنترنت', page: const AdhanPage()),
     _MoreTile(icon: Icons.menu_book, title: 'الأحاديث والأدعية', subtitle: 'مكتبة الكتب الستة والبحث والأبواب', page: const HadithDuaPage()),
+    _MoreTile(icon: Icons.auto_awesome_rounded, title: 'مساعد سكينة الذكي', subtitle: 'بحث موثق في الأذكار والأحاديث والأدعية', page: const AssistantPage()),
     _MoreTile(icon: Icons.calendar_month, title: 'التقويم الهجري', subtitle: 'تاريخ هجري تقريبي', page: const HijriPage()),
     _MoreTile(icon: Icons.favorite_outline, title: 'ادعم تطوير التطبيق', subtitle: 'مساهمة اختيارية لتطوير سكينة', page: const SupportPage()),
     _MoreTile(icon: Icons.settings, title: 'الإعدادات', subtitle: 'الموقع وطريقة الاستخدام', page: const SettingsPage()),
@@ -2669,18 +2647,187 @@ class _AdhanPageState extends State<AdhanPage> {
   );
 }
 
-class QiblaPage extends StatefulWidget{const QiblaPage({super.key});@override State<QiblaPage> createState()=>_QiblaPageState();}
-class _QiblaPageState extends State<QiblaPage>{double lat=14.5425,lon=49.1242,heading=0;StreamSubscription<MagnetometerEvent>? sub;bool locating=false;String place='المكلا (إعداد افتراضي)';double get bearing=>Qibla.qibla(Coordinates(lat,lon));@override void initState(){super.initState();_sensor();_load();}void _sensor(){sub=magnetometerEventStream().listen((e){final h=(math.atan2(-e.x,e.y)*180/math.pi+360)%360;if(mounted)setState(()=>heading=h);},onError:(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر قراءة بوصلة الهاتف')));});}Future<void> _load()async{final p=await SharedPreferences.getInstance();if(!mounted)return;setState(() { lat = p.getDouble('lat') ?? lat; lon = p.getDouble('lon') ?? lon; place = p.getString('city') ?? place; });}Future<void> _locate()async{setState(()=>locating=true);try{if(!await Geolocator.isLocationServiceEnabled())throw Exception('فعّل الموقع');var p=await Geolocator.checkPermission();if(p==LocationPermission.denied)p=await Geolocator.requestPermission();if(p==LocationPermission.denied||p==LocationPermission.deniedForever)throw Exception('إذن الموقع غير متاح');final pos=await Geolocator.getCurrentPosition();final prefs=await SharedPreferences.getInstance();if(!mounted)return;await prefs.setDouble('lat',pos.latitude);await prefs.setDouble('lon',pos.longitude);await prefs.setString('city','موقعي الحالي');setState(() { lat = pos.latitude; lon = pos.longitude; place = 'موقعي الحالي'; });}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}finally{if(mounted)setState(()=>locating=false);}}@override void dispose(){sub?.cancel();super.dispose();}@override Widget build(BuildContext context){final angle=(bearing-heading)*math.pi/180;return Scaffold(appBar:AppBar(title:const Text('اتجاه القبلة')),body:Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[Text(place,style:const TextStyle(color:Colors.white70)),const SizedBox(height:20),Container(width:280,height:280,decoration:BoxDecoration(shape:BoxShape.circle,color:mint,border:Border.all(color:forest,width:2),boxShadow:[BoxShadow(color:forest.withValues(alpha:.1),blurRadius:20)]),child:Stack(alignment:Alignment.center,children:[const Positioned(top:14,child:Text('N',style:TextStyle(color:deepGreen,fontWeight:FontWeight.bold))),const Positioned(bottom:14,child:Text('S',style:TextStyle(color:deepGreen,fontWeight:FontWeight.bold))),const Positioned(left:15,child:Text('W')),const Positioned(right:15,child:Text('E')),Transform.rotate(angle:angle,child:const Icon(Icons.navigation_rounded,size:105,color:forest)),const Positioned(bottom:72,child:Icon(Icons.mosque,color:gold,size:24))])),const SizedBox(height:20),Text('اتجاه القبلة ${bearing.toStringAsFixed(1)}° من الشمال',style:const TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:deepGreen)),const SizedBox(height:5),const Text('ضع الهاتف أفقياً وبعيداً عن المعادن، وحرّكه بشكل رقم 8 لمعايرة البوصلة.',textAlign:TextAlign.center,style:TextStyle(color:Colors.white70,height:1.5)),const SizedBox(height:15),FilledButton.icon(onPressed:locating?null:_locate,icon:const Icon(Icons.my_location),label:const Text('تحديث موقعي'))]))));}}
+class QiblaPage extends StatefulWidget {
+  const QiblaPage({super.key});
+  @override
+  State<QiblaPage> createState() => _QiblaPageState();
+}
 
-class HijriDate{final int year,month,day;const HijriDate(this.year,this.month,this.day);}
-HijriDate toHijri(DateTime date){final gy=date.year,gm=date.month,gd=date.day;final a=(14-gm)~/12;final y=gy+4800-a;final m=gm+12*a-3;final jd=gd+(153*m+2)~/5+365*y+y~/4-y~/100+y~/400-32045;var l=jd-1948440+10632;final n=(l-1)~/10631;l=l-10631*n+354;final j=((10985-l)~/5316)*((50*l)~/17719)+(l~/5670)*((43*l)~/15238);l=l-((30-j)~/15)*((17719*j)~/50)-(j~/16)*((15238*j)~/43)+29;final month=(24*l)~/709;final day=l-(709*month)~/24;final year=30*n+j-30;return HijriDate(year,month,day);}
-const hijriMonths=['','محرم','صفر','ربيع الأول','ربيع الآخر','جمادى الأولى','جمادى الآخرة','رجب','شعبان','رمضان','شوال','ذو القعدة','ذو الحجة'];
-class HijriPage extends StatelessWidget{const HijriPage({super.key});@override Widget build(BuildContext context){final h=toHijri(DateTime.now());return Scaffold(appBar:AppBar(title:const Text('التقويم الهجري')),body:Center(child:Padding(padding:const EdgeInsets.all(22),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[const Icon(Icons.calendar_month,color:forest,size:55),const SizedBox(height:20),const Text('تاريخ اليوم الهجري التقريبي',style:TextStyle(color:Colors.white70)),Text('${h.day} ${hijriMonths[h.month]} ${h.year} هـ',style:const TextStyle(fontSize:27,fontWeight:FontWeight.w900,color:deepGreen)),const SizedBox(height:16),const Text('قد يختلف التاريخ الهجري يوماً حسب ثبوت رؤية الهلال والجهة الشرعية المحلية.',textAlign:TextAlign.center,style:TextStyle(color:Colors.white70,height:1.6))]))));}}
+class _QiblaPageState extends State<QiblaPage> {
+  double? lat, lon;
+  double heading = 0;
+  bool locating = false;
+  StreamSubscription<MagnetometerEvent>? sub;
+  String place = 'حدد موقعك';
+
+  double? get bearing => lat == null || lon == null
+      ? null
+      : Qibla.qibla(Coordinates(lat!, lon!));
+
+  @override
+  void initState() {
+    super.initState();
+    _sensor();
+    _load();
+  }
+
+  void _sensor() {
+    sub = magnetometerEventStream().listen((event) {
+      final next = (math.atan2(-event.x, event.y) * 180 / math.pi + 360) % 360;
+      if (mounted) setState(() => heading = next);
+    }, onError: (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر قراءة بوصلة الهاتف')),
+        );
+      }
+    });
+  }
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedLat = prefs.getDouble('lat');
+    final savedLon = prefs.getDouble('lon');
+    if (!mounted) return;
+    if (savedLat != null && savedLon != null) {
+      setState(() {
+        lat = savedLat;
+        lon = savedLon;
+        place = prefs.getString('city') ?? 'موقعك الحالي';
+      });
+    }
+  }
+
+  Future<void> _locate() async {
+    setState(() => locating = true);
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw Exception('فعّل خدمة الموقع GPS.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception('إذن الموقع غير متاح. يمكنك إدخال موقعك يدوياً من صفحة مواقيت الصلاة.');
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble('lat', position.latitude);
+      await prefs.setDouble('lon', position.longitude);
+      await prefs.setDouble('sakina_prayer_lat', position.latitude);
+      await prefs.setDouble('sakina_prayer_lon', position.longitude);
+      await prefs.setString('city', 'موقعي الحالي');
+      if (!mounted) return;
+      setState(() {
+        lat = position.latitude;
+        lon = position.longitude;
+        place = 'موقعي الحالي';
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => locating = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final direction = bearing;
+    if (direction == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('اتجاه القبلة')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.explore_outlined, size: 58, color: gold),
+              const SizedBox(height: 14),
+              const Text('حدد موقعك لحساب اتجاه القبلة',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+              const SizedBox(height: 8),
+              const Text('يمكن لسكينة تحديد الموقع تلقائياً أو استخدام الإحداثيات التي أدخلتها في صفحة مواقيت الصلاة.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, height: 1.6)),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: locating ? null : _locate,
+                icon: const Icon(Icons.my_location),
+                label: const Text('تحديد موقعي تلقائياً'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => const PrayerPage())),
+                icon: const Icon(Icons.edit_location_alt_outlined),
+                label: const Text('إدخال موقعي يدوياً'),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
+    final angle = (direction - heading) * math.pi / 180;
+    return Scaffold(
+      appBar: AppBar(title: const Text('اتجاه القبلة')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text(place, style: const TextStyle(color: Colors.white70)),
+            const SizedBox(height: 20),
+            Container(
+              width: 280, height: 280,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle, color: mint,
+                border: Border.all(color: forest, width: 2),
+                boxShadow: [BoxShadow(color: forest.withValues(alpha: .1), blurRadius: 20)],
+              ),
+              child: Stack(alignment: Alignment.center, children: [
+                const Positioned(top: 14, child: Text('N', style: TextStyle(color: deepGreen, fontWeight: FontWeight.bold))),
+                const Positioned(bottom: 14, child: Text('S', style: TextStyle(color: deepGreen, fontWeight: FontWeight.bold))),
+                const Positioned(left: 15, child: Text('W')),
+                const Positioned(right: 15, child: Text('E')),
+                Transform.rotate(angle: angle, child: const Icon(Icons.navigation_rounded, size: 105, color: forest)),
+                const Positioned(bottom: 72, child: Icon(Icons.mosque, color: gold, size: 24)),
+              ]),
+            ),
+            const SizedBox(height: 20),
+            Text('اتجاه القبلة ${direction.toStringAsFixed(1)}° من الشمال',
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: deepGreen)),
+            const SizedBox(height: 5),
+            const Text('ضع الهاتف أفقياً وبعيداً عن المعادن، وحرّكه بشكل رقم 8 لمعايرة البوصلة.',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white70, height: 1.5)),
+            const SizedBox(height: 15),
+            FilledButton.icon(onPressed: locating ? null : _locate,
+                icon: const Icon(Icons.my_location), label: const Text('تحديث موقعي')),
+          ]),
+        ),
+      ),
+    );
+  }
+}
 
 class SupportPage extends StatelessWidget{const SupportPage({super.key});Future<void> _copy(BuildContext context,String s)async{await Clipboard.setData(ClipboardData(text:s));if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم النسخ')));}@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('ادعم تطوير سكينة')),body:ListView(padding:const EdgeInsets.all(18),children:[Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:const LinearGradient(colors:[deepGreen,forest]),borderRadius:BorderRadius.circular(24)),child:const Column(children:[Icon(Icons.volunteer_activism,color:Colors.white,size:48),SizedBox(height:12),Text('ساهم في الخير',style:TextStyle(color:Colors.white,fontSize:25,fontWeight:FontWeight.w900)),SizedBox(height:8),Text('دعمك يساعدنا على مواصلة تطوير تطبيق سكينة وتحسين خدمات القرآن والأذكار ومواقيت الصلاة.',textAlign:TextAlign.center,style:TextStyle(color:Colors.white,height:1.7))])),const SizedBox(height:14),const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لماذا تدعم سكينة؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:deepGreen)),SizedBox(height:8),Text('• تطوير التطبيق وإضافة خدمات إسلامية جديدة\n• تحسين الأداء والصيانة\n• توفير محتوى موثوق\n• تغطية تكاليف الاستضافة والتطوير',style:TextStyle(height:1.9))])),const SizedBox(height:14),SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('بيانات المساهمة والتحويل',style:TextStyle(fontWeight:FontWeight.bold,fontSize:18,color:deepGreen)),const SizedBox(height:14),const Text('شركة المشقاص للصرافة',style:TextStyle(fontWeight:FontWeight.bold)),const SizedBox(height:10),_CopyRow(label:'اسم المستفيد',value:'عبد العزيز عوض',onCopy:()=>_copy(context,'عبد العزيز عوض')),_CopyRow(label:'رقم الحساب',value:'254264392',onCopy:()=>_copy(context,'254264392'))])),const SizedBox(height:14),const Text('الدعم اختياري تماماً، وجميع خدمات التطبيق متاحة دون اشتراط المساهمة. نسأل الله أن يبارك لكم ويجزيكم خيراً.',textAlign:TextAlign.center,style:TextStyle(color:Colors.white70,height:1.7)),const SizedBox(height:10),const Center(child:Text('تطوير وإنتاج: عبد العزيز عوض بن ثابت\n© 2026 سَكينة',textAlign:TextAlign.center,style:TextStyle(color:Colors.white60,fontSize:12)))]));}
 class _CopyRow extends StatelessWidget{final String label,value;final VoidCallback onCopy;const _CopyRow({required this.label,required this.value,required this.onCopy});@override Widget build(BuildContext context)=>Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(color:Colors.white60,fontSize:12)),Text(value,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))])),IconButton(onPressed:onCopy,icon:const Icon(Icons.copy,color:forest))]));}
 
-class SettingsPage extends StatelessWidget{const SettingsPage({super.key});@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('الإعدادات')),body:ListView(padding:const EdgeInsets.all(18),children:[const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('إعدادات الصلاة',style:TextStyle(fontWeight:FontWeight.bold,color:deepGreen,fontSize:18)),SizedBox(height:8),Text('المواقيت اليدوية المعتمدة للمكلا: الفجر 04:31، الشروق 05:46، الظهر 11:30، العصر 14:46، المغرب 17:11، العشاء 18:41.') ])),const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('الموقع',style:TextStyle(fontWeight:FontWeight.bold,color:deepGreen,fontSize:18)),SizedBox(height:8),Text('يستخدم التطبيق موقع الهاتف اختيارياً لتحديد اتجاه القبلة. مواقيت الصلاة اليدوية المعتمدة لا تحتاج إلى إذن الموقع.')]))]));}
+class SettingsPage extends StatelessWidget{const SettingsPage({super.key});@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('الإعدادات')),body:ListView(padding:const EdgeInsets.all(18),children:[const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('إعدادات الصلاة',style:TextStyle(fontWeight:FontWeight.bold,color:deepGreen,fontSize:18)),SizedBox(height:8),Text('تُحسب المواقيت آلياً من موقع GPS وطريقة الحساب المختارة. افتح صفحة مواقيت الصلاة لضبط موقعك وطريقتك.') ])),const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('الموقع',style:TextStyle(fontWeight:FontWeight.bold,color:deepGreen,fontSize:18)),SizedBox(height:8),Text('يُطلب إذن الموقع عند فتح مواقيت الصلاة أول مرة لحساب المواقيت المحلية واتجاه القبلة. يمكنك رفض الإذن وإدخال إحداثيات الموقع يدوياً، أو السماح به ليحدد التطبيق موقعك تلقائياً.')]))]));}
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
@@ -2693,13 +2840,15 @@ class AboutPage extends StatelessWidget {
       SizedBox(height: 8),
       Text('تطبيق إسلامي للقرآن والأذكار والصلاة والقبلة. لا يتطلب حساباً أو تسجيل دخول، ولا يحتوي على إعلانات أو أدوات تحليلات. تُحفظ العلامات والتقدم والإعدادات على الجهاز.'),
       SectionTitle('الخصوصية'),
-      Text('إذن الموقع اختياري ويُستخدم لاتجاه القبلة. جدول الصلاة في هذه النسخة ثابت للمكلا ولا يُحسب من GPS. يتصل التطبيق بمصادر المحتوى عند طلب النص أو الصوت، ولا يرسل سجل عبادات المستخدم أو علامات القرآن إلى خادم.', style: TextStyle(height: 1.7)),
+      Text('يُستخدم الموقع لحساب مواقيت الصلاة واتجاه القبلة بعد منح الإذن. تُحفظ الإحداثيات وطريقة الحساب على الجهاز. تُنزّل مكتبة حصن المسلم عند أول اتصال ثم تُحفظ في مساحة التطبيق الخاصة للقراءة دون إنترنت. لا يرسل التطبيق سجل عبادات المستخدم أو علامات القرآن إلى خادم.', style: TextStyle(height: 1.7)),
       SectionTitle('مصادر القرآن والصوت'),
       Text('• نص القرآن: AlQuran Cloud — https://alquran.cloud/\n• فهرس القراء وروابط التلاوات الحديثة: MP3Quran API v4 — https://docs.mp3quran.net/\n• احتياط التوافق: MP3Quran API v3 — https://mp3quran.net/\n• بعض القراء المدمجون احتياطياً: AlQuran Cloud audio CDN — https://alquran.cloud/\n• ملفات الصوت تُشغّل من مزوديها ولا يعيد التطبيق استضافتها. افحص توفر الرابط من صفحة «فحص روابط القراء».', style: TextStyle(height: 1.8)),
       SectionTitle('الأحاديث والأذكار'),
-      Text('• مكتبة الأحاديث: Hadith API v1 — https://sahih-al-bukhari.com/api/\n• النصوص العربية المتاحة من الكتب الستة تُجلب عند الطلب، ويُحفظ الحديث المفتوح محلياً. ليست الخدمة تغطية مضمونة لكل حديث في الطبعات الست؛ بعض السجلات مستبعدة لحقوق الترخيص أو لعدم ثبوت المصدر.\n• مصدر النص العربي المنقول: fawazahmed0/hadith-api وفق بيان المصدر والترخيص الظاهر مع الحديث.\n• الأذكار والأدعية المختارة ضمن بيانات التطبيق، ويظهر مرجع كل ذكر في صفحة التفاصيل.', style: TextStyle(height: 1.8)),
+      Text('• مكتبة الأحاديث: Hadith API v1 — https://sahih-al-bukhari.com/api/\n• مكتبة الحديث تشمل الكتب الستة. يمكن تنزيل كل كتاب عربياً على حدة من صفحة المكتبة للبحث والقراءة دون إنترنت.\n• مصدر النص العربي: fawazahmed0/hadith-api، وترخيص بيانات هذا المستودع Unlicense؛ لا تُعرض درجة الحديث إلا إذا وفرها مصدرها صراحةً.\n• أذكار حصن المسلم تُنزّل عند أول اتصال وتُحفظ محلياً بعد ذلك. راجع ملف نسب المحتوى للتراخيص والمراجع.', style: TextStyle(height: 1.8)),
+      SectionTitle('مساعد سكينة'),
+      Text('يوفر التطبيق بحثاً واسترجاعاً محلياً من الأذكار والأحاديث والأدعية المتاحة، ويستطيع البحث في كتب الحديث التي نزّلها المستخدم على الجهاز. هذا الوضع ليس نموذجاً توليدياً ولا يصدر فتوى. يمكن ربط نموذج توليدي من خلال خادم HTTPS خاص مع إبقاء مفتاح المزود خارج التطبيق؛ راجع AI_BACKEND_SETUP_AR.md.', style: TextStyle(height: 1.7)),
       SectionTitle('مواقيت الصلاة'),
-      Text('تعتمد النسخة الحالية جدولاً يدوياً للمكلا. لا تتغير المواقيت تلقائياً عند الانتقال إلى مدينة أخرى؛ ينبغي مراجعة الجدول المحلي قبل الاعتماد عليه.', style: TextStyle(height: 1.7)),
+      Text('تعتمد مواقيت الصلاة على حساب فلكي محلي باستخدام إحداثيات GPS مع اختيار طريقة الحساب والمذهب. تُعرض النتائج بالتوقيت المحلي المضبوط في الهاتف؛ قارنها بتقويم المسجد أو الجهة الرسمية في بلدك.', style: TextStyle(height: 1.7)),
       SectionTitle('المصحف المصوّر'),
       Text('قارئ المصحف يستخدم 604 صفحات محلية. صور الصفحات ليست مضمنة في حزمة المصدر هذه؛ تُجهّز على خادم البناء عبر tool/prepare_mushaf_assets.sh قبل إنتاج APK. راجع QURAN_ASSETS_ATTRIBUTION.md والتراخيص المرفقة.', style: TextStyle(height: 1.7)),
       SectionTitle('تنبيه علمي'),

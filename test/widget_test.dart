@@ -107,6 +107,14 @@ void main() {
     expect(File('SAKINA-APP-LOGO.png').existsSync(), isTrue);
   });
 
+  test('SAKINA 2.4 global modules and attribution files are present', () {
+    expect(File('lib/global_prayer_engine.dart').existsSync(), isTrue);
+    expect(File('lib/islamic_content.dart').existsSync(), isTrue);
+    expect(File('lib/assistant.dart').existsSync(), isTrue);
+    expect(File('CONTENT_ATTRIBUTION_AR.md').existsSync(), isTrue);
+    expect(File('licenses/HADITH_API_UNLICENSE.txt').existsSync(), isTrue);
+  });
+
   test('Hadith API catalogue contains the six named collections', () {
     expect(hadithApiBooks, hasLength(6));
     expect(hadithApiBooks.map((book) => book.slug).toSet(), containsAll([

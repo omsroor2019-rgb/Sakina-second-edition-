@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const Color _hadithGreen = Color(0xFF16B94F);
@@ -41,6 +43,165 @@ class HadithLibraryApi {
   static const String _basePath = '/api/v1';
   static const Duration _searchCacheDuration = Duration(minutes: 5);
   static const Duration _recordCacheDuration = Duration(days: 30);
+
+  static final Map<String, Map<String, dynamic>> _offlineMemory = {};
+
+  static Future<File> _offlineFile(String slug) async {
+    final root = await getApplicationSupportDirectory();
+    final directory = Directory('${root.path}/hadith_offline');
+    if (!await directory.exists()) await directory.create(recursive: true);
+    return File('${directory.path}/ara-$slug.json.gz');
+  }
+
+  static Future<bool> hasOfflineBook(String slug) async {
+    if (!hadithApiBooks.any((book) => book.slug == slug)) return false;
+    return (await _offlineFile(slug)).exists();
+  }
+
+  /// Downloads one Arabic collection, validates it, then stores a gzip pack.
+  /// The source dataset is released under Unlicense; grades are not assumed.
+  static Future<int> downloadOfflineBook(String slug) async {
+    if (!hadithApiBooks.any((book) => book.slug == slug)) {
+      throw const HadithApiException('اسم كتاب الحديث غير صالح.');
+    }
+    final uri = Uri.parse('https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@df57907be35291c91ad6a6691180e22ca9920784/editions/ara-$slug.min.json');
+    http.Response response;
+    try {
+      response = await http.get(uri, headers: const {'Accept':'application/json'})
+          .timeout(const Duration(seconds: 150));
+    } catch (error) {
+      throw HadithApiException('تعذر تنزيل الكتاب: $error');
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw HadithApiException('تعذر تنزيل الكتاب: HTTP ${response.statusCode}', response.statusCode);
+    }
+    Map<String, dynamic> decoded;
+    try {
+      decoded = _asMap(jsonDecode(utf8.decode(response.bodyBytes)));
+    } catch (_) {
+      throw const HadithApiException('ملف الكتاب الذي تم تنزيله غير صالح.');
+    }
+    final records = _findList(decoded, ['hadiths']);
+    final validCount = records.where((item) => _asMap(item)['text']?.toString().trim().isNotEmpty == true).length;
+    if (records.length < 100 || validCount < 100) {
+      throw const HadithApiException('الملف المستلم ناقص؛ لم يتم حفظه.');
+    }
+    final file = await _offlineFile(slug);
+    final compressed = GZipCodec().encode(utf8.encode(jsonEncode(decoded)));
+    await file.writeAsBytes(compressed, flush: true);
+    _offlineMemory[slug] = decoded;
+    return validCount;
+  }
+
+  static Future<Map<String, dynamic>?> _loadOfflineBook(String slug) async {
+    if (_offlineMemory.containsKey(slug)) return _offlineMemory[slug];
+    final file = await _offlineFile(slug);
+    if (!await file.exists()) return null;
+    try {
+      final bytes = await file.readAsBytes();
+      final raw = utf8.decode(GZipCodec().decode(bytes));
+      final decoded = _asMap(jsonDecode(raw));
+      final records = _findList(decoded, ['hadiths']);
+      if (records.length < 100) return null;
+      _offlineMemory[slug] = decoded;
+      return decoded;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _normalizeArabic(String value) => value
+      .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+      .replaceAll(RegExp('[أإآٱ]'), 'ا')
+      .replaceAll('ى', 'ي')
+      .replaceAll('ة', 'ه');
+
+  static Future<List<Map<String, dynamic>>> _searchOffline(String query, String? onlyBook, int limit) async {
+    final result = <Map<String, dynamic>>[];
+    final clean = query.trim();
+    final target = _normalizeArabic(clean);
+    if (target.isEmpty) return result;
+
+    // Support a plain hadith number and common "book 123" search phrases.
+    final numberMatch = RegExp(r'(?:^|\s)(\d+(?:\.\d+)?)$').firstMatch(clean);
+    final requestedNumber = numberMatch?.group(1);
+    final prefix = numberMatch == null ? '' : clean.substring(0, numberMatch.start).trim().toLowerCase();
+    const slugAliases = <String, String>{
+      'bukhari':'bukhari', 'البخاري':'bukhari', 'muslim':'muslim', 'مسلم':'muslim',
+      'abudawud':'abudawud', 'ابوداود':'abudawud', 'tirmidhi':'tirmidhi', 'الترمذي':'tirmidhi',
+      'nasai':'nasai', 'النسائي':'nasai', 'ibnmajah':'ibnmajah', 'ابنماجه':'ibnmajah',
+    };
+    final inferredBook = slugAliases[prefix];
+    final effectiveBook = onlyBook ?? inferredBook;
+    final List<String> books = effectiveBook == null
+        ? hadithApiBooks.map((b) => b.slug).toList()
+        : <String>[effectiveBook];
+
+    for (final slug in books) {
+      final pack = await _loadOfflineBook(slug);
+      if (pack == null) continue;
+      final records = _findList(pack, ['hadiths']);
+      for (final raw in records) {
+        final item = _asMap(raw);
+        final text = (item['text'] ?? '').toString().trim();
+        if (text.isEmpty) continue;
+        final number = (item['hadithnumber'] ?? item['arabicnumber'] ?? '').toString();
+        final matches = requestedNumber != null
+            ? number == requestedNumber || (item['arabicnumber'] ?? '').toString() == requestedNumber
+            : _normalizeArabic(text).contains(target);
+        if (!matches || number.isEmpty) continue;
+        result.add({
+          'book_slug': slug,
+          'number': number,
+          'arabic': text,
+          'reference': '${bookName(slug)} · رقم $number',
+          'source_name': 'Hadith API — Arabic edition',
+          'source': {'name':'Hadith API','edition':'Arabic edition; Unlicense'},
+          '_offline_cache': true,
+        });
+        if (result.length >= limit) return result;
+      }
+    }
+    return result;
+  }
+
+  /// Search only locally downloaded packs; never starts a network request.
+  static Future<List<Map<String, dynamic>>> searchDownloadedBooks(
+    String query, {int limit = 4}) async {
+    final installed = <String>[];
+    for (final book in hadithApiBooks) {
+      if (await hasOfflineBook(book.slug)) installed.add(book.slug);
+    }
+    if (installed.isEmpty) return const [];
+    final matches = <Map<String, dynamic>>[];
+    for (final slug in installed) {
+      final left = limit - matches.length;
+      if (left <= 0) break;
+      matches.addAll(await _searchOffline(query, slug, left));
+    }
+    return matches.take(limit).toList();
+  }
+
+  static Future<Map<String, dynamic>?> _offlineHadith(String slug, String number) async {
+    final pack = await _loadOfflineBook(slug);
+    if (pack == null) return null;
+    for (final raw in _findList(pack, ['hadiths'])) {
+      final item = _asMap(raw);
+      final recordNumber = (item['hadithnumber'] ?? '').toString();
+      final arabicNumber = (item['arabicnumber'] ?? '').toString();
+      if (number != recordNumber && number != arabicNumber) continue;
+      final text = (item['text'] ?? '').toString().trim();
+      if (text.isEmpty) return null;
+      return {
+        'arabic': text,
+        'reference': '${bookName(slug)} · رقم $number',
+        'source_name': 'Hadith API — Arabic edition',
+        'source': {'name':'Hadith API','edition':'Arabic edition; Unlicense'},
+        '_offline_cache': true,
+      };
+    }
+    return null;
+  }
 
   static Map<String, dynamic> _asMap(dynamic value) {
     if (value is Map<String, dynamic>) return value;
@@ -105,6 +266,20 @@ class HadithLibraryApi {
   }) async {
     final clean = query.trim();
     if (clean.isEmpty) throw const HadithApiException('اكتب كلمة أو رقم حديث للبحث.');
+    final pageSize = limit.clamp(1, 50).toInt();
+    final safeOffset = offset < 0 ? 0 : offset;
+    final selectedBooks = book == null ? hadithApiBooks.map((b) => b.slug).toList() : <String>[book];
+    var hasOfflineSource = false;
+    for (final slug in selectedBooks) {
+      if (await hasOfflineBook(slug)) { hasOfflineSource = true; break; }
+    }
+    if (hasOfflineSource) {
+      final offlineResults = await _searchOffline(clean, book, pageSize + safeOffset);
+      return {
+        'data': offlineResults.skip(safeOffset).take(pageSize).toList(),
+        'offline': true,
+      };
+    }
     final cacheKey = 'sakina_hadith_search_${base64Url.encode(utf8.encode('${book ?? 'all'}|$clean|$limit|$offset'))}';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(cacheKey);
@@ -122,8 +297,8 @@ class HadithLibraryApi {
 
     final parameters = <String, String>{
       'q': clean,
-      'limit': limit.clamp(1, 50).toString(),
-      'offset': offset < 0 ? '0' : offset.toString(),
+      'limit': pageSize.toString(),
+      'offset': safeOffset.toString(),
     };
     if (book != null && book.isNotEmpty) parameters['book'] = book;
     final body = await _getJson('/search', parameters);
@@ -138,6 +313,8 @@ class HadithLibraryApi {
     if (safeNumber.isEmpty || !RegExp(r'^\d+(\.\d+)?$').hasMatch(safeNumber)) {
       throw const HadithApiException('رقم الحديث غير صالح.');
     }
+    final offlineRecord = await _offlineHadith(safeBook, safeNumber);
+    if (offlineRecord != null) return offlineRecord;
     final key = 'sakina_hadith_record_${safeBook}_$safeNumber';
     final prefs = await SharedPreferences.getInstance();
     final cached = prefs.getString(key);
@@ -215,7 +392,26 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
   List<Map<String, dynamic>> _results = [];
   bool _loading = false;
   bool _searched = false;
+  bool _downloading = false;
   String? _error;
+  String? _status;
+
+  Future<void> _downloadSelectedBook() async {
+    final selected = _book;
+    if (selected == null) {
+      setState(() => _error = 'اختر كتاباً من القائمة أولاً حتى نعرف أي مجموعة تريد تنزيلها.');
+      return;
+    }
+    setState(() { _downloading = true; _error = null; _status = null; });
+    try {
+      final count = await HadithLibraryApi.downloadOfflineBook(selected);
+      if (!mounted) return;
+      setState(() { _status = 'تم حفظ ${HadithLibraryApi.bookName(selected)} على جهازك · $count حديثاً متاحاً للبحث دون إنترنت.'; _downloading = false; });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() { _error = error.toString(); _downloading = false; });
+    }
+  }
 
   Future<void> _search() async {
     FocusScope.of(context).unfocus();
@@ -224,7 +420,7 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
       setState(() => _error = 'اكتب كلمة أو اسم راوٍ أو رقم حديث للبحث.');
       return;
     }
-    setState(() { _loading = true; _error = null; _searched = true; });
+    setState(() { _loading = true; _error = null; _status = null; _searched = true; });
     try {
       final response = await HadithLibraryApi.search(query: query, book: _book, limit: 30);
       final list = HadithLibraryApi._findList(response);
@@ -324,10 +520,23 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
         ),
         const SizedBox(height: 10),
         Row(children: [
-          Expanded(child: FilledButton.icon(onPressed: _loading ? null : _search, icon: const Icon(Icons.search), label: const Text('بحث في الأحاديث'))),
+          Expanded(child: FilledButton.icon(onPressed: _loading || _downloading ? null : _search, icon: const Icon(Icons.search), label: const Text('بحث في الأحاديث'))),
           const SizedBox(width: 8),
-          OutlinedButton.icon(onPressed: _loading ? null : _random, icon: const Icon(Icons.shuffle_rounded), label: const Text('عشوائي')),
+          OutlinedButton.icon(onPressed: _loading || _downloading ? null : _random, icon: const Icon(Icons.shuffle_rounded), label: const Text('عشوائي')),
         ]),
+        const SizedBox(height: 10),
+        Card(color: _hadithSurface, child: Padding(padding: const EdgeInsets.all(13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('تنزيل كتاب للعمل دون إنترنت', style: TextStyle(color: _hadithGold, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 5),
+          const Text('اختر كتاباً من القائمة أعلاه ثم نزّله. كل كتاب يُحفظ مضغوطاً على الجهاز، ويصبح البحث والفتح متاحين دون اتصال.', style: TextStyle(color: Colors.white70, fontSize: 11, height: 1.6)),
+          const SizedBox(height: 8),
+          SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            onPressed: _loading || _downloading ? null : _downloadSelectedBook,
+            icon: _downloading ? const SizedBox(width:16,height:16,child:CircularProgressIndicator(strokeWidth:2)) : const Icon(Icons.download_for_offline_rounded),
+            label: Text(_downloading ? 'جارٍ تنزيل الكتاب...' : 'تنزيل الكتاب المحدد'),
+          )),
+          if (_status != null) Padding(padding: const EdgeInsets.only(top:6), child: Text(_status!, style: const TextStyle(color: Color(0xFF83D9A5), fontSize: 11, height: 1.5))),
+        ]))),
         const SizedBox(height: 13),
         Row(children: [
           const Expanded(child: Text('تصفح الكتب والأبواب', style: TextStyle(color: Color(0xFF75D69D), fontWeight: FontWeight.w900, fontSize: 16))),
@@ -353,7 +562,7 @@ class _HadithLibraryPageState extends State<HadithLibraryPage> {
           for (final item in _results) _HadithSearchResultTile(item: item, onTap: () => _openResult(item)),
         ],
         const SizedBox(height: 16),
-        const Text('المحتوى يُجلب عند الطلب ويُحفظ الحديث الذي تفتحه على جهازك لقراءته لاحقاً. هذه الخدمة توفر سجلات عربية من الكتب الستة وليست ضماناً لتغطية كل رواية أو كل رقم في جميع الطبعات؛ قد توجد أرقام غير متاحة. لا تتضمن الخدمة شرحاً علمياً شاملاً لكل حديث، لذلك لا ينشئ التطبيق شرحاً أو حكماً من عنده.', style: TextStyle(color: Colors.white54, fontSize: 11, height: 1.7)),
+        const Text('يمكن تنزيل كل كتاب كاملاً على حدة ليصبح البحث والقراءة متاحين دون إنترنت. مصدر التنزيل: fawazahmed0/hadith-api؛ لا تُعرض درجة للحديث إذا لم يوفرها سجل المصدر. قد توجد فروق بين أرقام وترتيب الروايات والطبعات، لذلك لا يُعد هذا بديلاً عن مراجعة طبعة محققة.', style: TextStyle(color: Colors.white54, fontSize: 11, height: 1.7)),
       ],
     ),
   );
