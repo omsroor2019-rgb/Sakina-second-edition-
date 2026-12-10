@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:adhan_dart/adhan_dart.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _SakinaPrayerProfile {
@@ -107,6 +110,374 @@ class _SakinaPrayerCalc {
   }
 }
 
+
+
+/// Schedules full offline adhan playback using Android's native AlarmManager
+/// and a foreground media-playback service. The Dart layer refreshes a rolling
+/// 30-day window whenever the app opens or prayer settings/location change.
+class PrayerAdhanScheduler {
+  static const MethodChannel _channel = MethodChannel('com.abdulaziz.sakinah/adhan');
+  static const String enabledKey = 'sakina_adhan_enabled';
+  static const Map<String, String> prayerLabels = {
+    'fajr': 'الفجر',
+    'dhuhr': 'الظهر',
+    'asr': 'العصر',
+    'maghrib': 'المغرب',
+    'isha': 'العشاء',
+  };
+
+  static Future<File> audioFile() async {
+    final root = await getApplicationSupportDirectory();
+    return File(root.path + '/audio/adhan.ogg');
+  }
+
+  static Future<bool> hasOfflineAudio() async {
+    final file = await audioFile();
+    return file.exists() && await file.length() > 1024;
+  }
+
+  static Future<bool> canScheduleExactAlarms() async {
+    return await _channel.invokeMethod<bool>('canScheduleExactAlarms') ?? false;
+  }
+
+  static Future<void> cancel() async {
+    await _channel.invokeMethod<void>('cancelAdhan');
+  }
+
+  static Future<int> scheduleNow() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(enabledKey) ?? false)) {
+      await cancel();
+      return 0;
+    }
+
+    final profile = await _SakinaPrayerProfile.load();
+    if (profile == null) {
+      throw Exception('حدد موقعك أولاً من صفحة مواقيت الصلاة.');
+    }
+    final file = await audioFile();
+    if (!await file.exists() || await file.length() <= 1024) {
+      throw Exception('نزّل ملف الأذان أولاً من صفحة «الأذان الكامل».');
+    }
+    if (!await canScheduleExactAlarms()) {
+      throw Exception('اسمح لسكينة بإذن «المنبهات والتذكيرات» حتى يعمل الأذان في وقته.');
+    }
+
+    final now = DateTime.now();
+    final alarms = <Map<String, Object>>[];
+    for (var offset = 0; offset < 30; offset++) {
+      final date = DateTime(now.year, now.month, now.day + offset);
+      final times = _SakinaPrayerCalc.forDate(profile, date);
+      final entries = <MapEntry<String, DateTime>>[
+        MapEntry('fajr', times.fajr),
+        MapEntry('dhuhr', times.dhuhr),
+        MapEntry('asr', times.asr),
+        MapEntry('maghrib', times.maghrib),
+        MapEntry('isha', times.isha),
+      ];
+      for (var index = 0; index < entries.length; index++) {
+        final entry = entries[index];
+        if (!(prefs.getBool('sakina_adhan_' + entry.key) ?? true)) continue;
+        final prayerTime = entry.value;
+        if (!prayerTime.isAfter(now.add(const Duration(seconds: 20)))) continue;
+        final id = date.year * 100000 + date.month * 1000 + date.day * 10 + index;
+        alarms.add({
+          'id': id,
+          'label': prayerLabels[entry.key]!,
+          'atMillis': prayerTime.millisecondsSinceEpoch,
+          'year': prayerTime.year,
+          'month': prayerTime.month,
+          'day': prayerTime.day,
+          'hour': prayerTime.hour,
+          'minute': prayerTime.minute,
+        });
+      }
+    }
+
+    final scheduled = await _channel.invokeMethod<int>('scheduleAdhan', {
+      'audioPath': file.path,
+      'alarms': alarms,
+    });
+    return scheduled ?? alarms.length;
+  }
+
+  /// Called after first frame so MethodChannel plugins/native handlers are ready.
+  /// Refreshes the rolling schedule only when the user previously enabled it.
+  static Future<void> refreshIfEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!(prefs.getBool(enabledKey) ?? false)) return;
+      if (!await canScheduleExactAlarms()) return;
+      await scheduleNow();
+    } catch (_) {
+      // Settings page reports actionable permission, profile, or audio errors.
+    }
+  }
+}
+
+class PrayerAdhanSettingsPage extends StatefulWidget {
+  const PrayerAdhanSettingsPage({super.key});
+
+  @override
+  State<PrayerAdhanSettingsPage> createState() => _PrayerAdhanSettingsPageState();
+}
+
+class _PrayerAdhanSettingsPageState extends State<PrayerAdhanSettingsPage>
+    with WidgetsBindingObserver {
+  bool _enabled = false;
+  bool _audioReady = false;
+  bool _exactAllowed = false;
+  bool _busy = false;
+  String _status = 'نزّل ملف الأذان مرة واحدة، ثم فعّل التنبيهات.';
+  final Map<String, bool> _prayerEnabled = {
+    for (final key in PrayerAdhanScheduler.prayerLabels.keys) key: true,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _load(refreshSchedule: true);
+    }
+  }
+
+  Future<void> _load({bool refreshSchedule = false}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final audioReady = await PrayerAdhanScheduler.hasOfflineAudio();
+    var exactAllowed = false;
+    try {
+      exactAllowed = await PrayerAdhanScheduler.canScheduleExactAlarms();
+    } catch (_) {
+      // Native scheduling is Android-only; keep the settings page usable elsewhere.
+    }
+    if (!mounted) return;
+    setState(() {
+      _enabled = prefs.getBool(PrayerAdhanScheduler.enabledKey) ?? false;
+      _audioReady = audioReady;
+      _exactAllowed = exactAllowed;
+      for (final key in _prayerEnabled.keys) {
+        _prayerEnabled[key] = prefs.getBool('sakina_adhan_' + key) ?? true;
+      }
+    });
+    if (refreshSchedule && _enabled && _audioReady && _exactAllowed) {
+      await _schedule();
+    }
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    if (value && !await PrayerAdhanScheduler.hasOfflineAudio()) {
+      setState(() {
+        _audioReady = false;
+        _status = 'نزّل الأذان أولاً من «المزيد» ثم «الأذان الكامل».';
+      });
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(PrayerAdhanScheduler.enabledKey, value);
+    if (!mounted) return;
+    setState(() {
+      _enabled = value;
+      _status = value ? 'جارٍ تجهيز أوقات الأذان...' : 'تم إيقاف الأذان التلقائي.';
+    });
+    if (value) {
+      await _schedule(requestPermissions: true);
+    } else {
+      try {
+        await PrayerAdhanScheduler.cancel();
+      } catch (error) {
+        if (mounted) setState(() => _status = 'تعذر إلغاء الجدولة: $error');
+      }
+    }
+  }
+
+  Future<void> _setPrayer(String key, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('sakina_adhan_' + key, value);
+    if (!mounted) return;
+    setState(() => _prayerEnabled[key] = value);
+    if (_enabled) await _schedule();
+  }
+
+  Future<void> _requestExactPermission() async {
+    try {
+      await PrayerAdhanScheduler._channel.invokeMethod<void>('requestExactAlarmPermission');
+      if (mounted) {
+        setState(() => _status =
+            'افتح إذن «المنبهات والتذكيرات» لسكينة، ثم ارجع إلى هذه الصفحة.');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = 'تعذر فتح إعداد الإذن: $error');
+    }
+  }
+
+  Future<void> _schedule({bool requestPermissions = false}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (requestPermissions) {
+        await PrayerAdhanScheduler._channel.invokeMethod<bool>(
+          'requestNotificationPermission',
+        );
+      }
+      final exact = await PrayerAdhanScheduler.canScheduleExactAlarms();
+      if (!exact) {
+        if (requestPermissions) await _requestExactPermission();
+        if (mounted) {
+          setState(() {
+            _exactAllowed = false;
+            _status = 'يلزم إذن «المنبهات والتذكيرات» لضمان تشغيل الأذان في وقته.';
+          });
+        }
+        return;
+      }
+      final count = await PrayerAdhanScheduler.scheduleNow();
+      if (mounted) {
+        setState(() {
+          _exactAllowed = true;
+          _status = count == 0
+              ? 'لا توجد صلوات مفعّلة في الفترة القادمة.'
+              : 'تم ضبط $count موعداً للأذان خلال الثلاثين يوماً القادمة، دون الحاجة إلى الإنترنت.';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = error.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('تنبيهات الأذان')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.notifications_active_rounded, color: Color(0xFFD6B56D), size: 30),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'الأذان التلقائي دون إنترنت',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'يشغّل سكينة الأذان الكامل من الملف المحفوظ على الهاتف عند دخول وقت كل صلاة، حتى عندما يكون التطبيق مغلقاً.',
+                    style: TextStyle(color: Colors.white70, height: 1.7),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('تفعيل الأذان التلقائي'),
+                    subtitle: Text(_audioReady ? 'ملف الأذان محفوظ على الجهاز' : 'يلزم تنزيل ملف الأذان أولاً'),
+                    value: _enabled,
+                    onChanged: _busy ? null : _setEnabled,
+                  ),
+                  if (!_audioReady)
+                    const Text(
+                      'افتح «المزيد» ← «الأذان الكامل» ونزّل التسجيل مرة واحدة.',
+                      style: TextStyle(color: Color(0xFFD6B56D), height: 1.6),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text('اختيار الصلوات', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                  ),
+                ),
+                for (final entry in PrayerAdhanScheduler.prayerLabels.entries)
+                  SwitchListTile(
+                    value: _prayerEnabled[entry.key] ?? true,
+                    onChanged: _enabled && !_busy
+                        ? (value) => _setPrayer(entry.key, value)
+                        : null,
+                    title: Text(entry.value),
+                    secondary: const Icon(Icons.mosque_outlined, color: Color(0xFFD6B56D)),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('إذن أندرويد', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 6),
+                  Text(
+                    _exactAllowed
+                        ? 'إذن المنبهات الدقيقة مفعّل.'
+                        : 'يحتاج التطبيق إلى إذن «المنبهات والتذكيرات» حتى يستطيع بدء الأذان في موعده أثناء وضع السكون.',
+                    style: const TextStyle(color: Colors.white70, height: 1.6),
+                  ),
+                  if (!_exactAllowed) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _requestExactPermission,
+                      icon: const Icon(Icons.alarm_on_rounded),
+                      label: const Text('فتح إعداد إذن المنبهات'),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'ملاحظة: بعض الهواتف قد تفرض قيوداً إضافية لتوفير البطارية. راجع إعدادات البطارية لسكينة عند ملاحظة تأخر الأذان.',
+                    style: TextStyle(color: Colors.white54, fontSize: 12, height: 1.6),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: _busy || !_enabled ? null : () => _schedule(),
+            icon: _busy
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.sync_rounded),
+            label: const Text('تحديث جدول الأذان'),
+          ),
+          if (_status.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Text(_status, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF9BDDB5), height: 1.7)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class GlobalPrayerPage extends StatefulWidget {
   const GlobalPrayerPage({super.key});
   @override State<GlobalPrayerPage> createState() => _GlobalPrayerPageState();
@@ -160,6 +531,7 @@ class _GlobalPrayerPageState extends State<GlobalPrayerPage> {
       final old = await _SakinaPrayerProfile.load();
       final profile = _SakinaPrayerProfile(pos.latitude, pos.longitude, old?.method ?? 'mwl', old?.hanafi ?? false, 'موقعي الحالي');
       await profile.save();
+      await PrayerAdhanScheduler.refreshIfEnabled();
       if (mounted) setState(() { _profile = profile; _busy = false; });
     } catch (e) {
       if (mounted) setState(() { _error = e.toString().replaceFirst('Exception: ', ''); _busy = false; });
@@ -217,6 +589,7 @@ class _GlobalPrayerPageState extends State<GlobalPrayerPage> {
         value['label'] as String,
       );
       await profile.save();
+      await PrayerAdhanScheduler.refreshIfEnabled();
       if (mounted) setState(() { _profile = profile; _error = null; });
     } finally {
       latController.dispose();
@@ -227,6 +600,7 @@ class _GlobalPrayerPageState extends State<GlobalPrayerPage> {
 
   Future<void> _save(_SakinaPrayerProfile p) async {
     await p.save();
+    await PrayerAdhanScheduler.refreshIfEnabled();
     if (mounted) setState(() => _profile = p);
   }
 
@@ -324,6 +698,7 @@ class _GlobalPrayerCountdownCardState extends State<GlobalPrayerCountdownCard> {
             );
             p = _SakinaPrayerProfile(position.latitude, position.longitude, 'mwl', false);
             await p.save();
+            await PrayerAdhanScheduler.refreshIfEnabled();
           }
         }
       } catch (_) {

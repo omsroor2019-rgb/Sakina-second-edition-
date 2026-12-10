@@ -725,8 +725,19 @@ class SakinahAudioEngine {
   static String? loadedKey;
 }
 
-class SakinahApp extends StatelessWidget {
+class SakinahApp extends StatefulWidget {
   const SakinahApp({super.key});
+  @override State<SakinahApp> createState() => _SakinahAppState();
+}
+
+class _SakinahAppState extends State<SakinahApp> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(PrayerAdhanScheduler.refreshIfEnabled());
+    });
+  }
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -1946,6 +1957,7 @@ class MorePage extends StatelessWidget {
     _MoreTile(icon: Icons.headphones, title: 'التلاوات الصوتية', subtitle: 'قراء من مصادر صوتية متعددة · تنزيل واستماع دون إنترنت', page: const RecitersPage()),
     _MoreTile(icon: Icons.download_for_offline_rounded, title: 'إدارة التنزيلات', subtitle: 'إدارة التلاوات المحفوظة على الجهاز', page: const AudioDownloadsPage()),
     _MoreTile(icon: Icons.volume_up, title: 'الأذان الكامل', subtitle: 'تشغيل وتنزيل الأذان للاستماع دون إنترنت', page: const AdhanPage()),
+    _MoreTile(icon: Icons.notifications_active_rounded, title: 'تنبيهات الأذان', subtitle: 'أذان تلقائي كامل عند مواقيت الصلاة دون إنترنت', page: const PrayerAdhanSettingsPage()),
     _MoreTile(icon: Icons.menu_book, title: 'الأحاديث والأدعية', subtitle: 'مكتبة الكتب الستة والبحث والأبواب', page: const HadithDuaPage()),
     _MoreTile(icon: Icons.auto_awesome_rounded, title: 'مساعد سكينة الذكي', subtitle: 'بحث موثق في الأذكار والأحاديث والأدعية', page: const AssistantPage()),
     _MoreTile(icon: Icons.calendar_month, title: 'التقويم الهجري', subtitle: 'تاريخ هجري تقريبي', page: const HijriPage()),
@@ -2828,7 +2840,58 @@ class _QiblaPageState extends State<QiblaPage> {
 class SupportPage extends StatelessWidget{const SupportPage({super.key});Future<void> _copy(BuildContext context,String s)async{await Clipboard.setData(ClipboardData(text:s));if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تم النسخ')));}@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('ادعم تطوير سكينة')),body:ListView(padding:const EdgeInsets.all(18),children:[Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:const LinearGradient(colors:[deepGreen,forest]),borderRadius:BorderRadius.circular(24)),child:const Column(children:[Icon(Icons.volunteer_activism,color:Colors.white,size:48),SizedBox(height:12),Text('ساهم في الخير',style:TextStyle(color:Colors.white,fontSize:25,fontWeight:FontWeight.w900)),SizedBox(height:8),Text('دعمك يساعدنا على مواصلة تطوير تطبيق سكينة وتحسين خدمات القرآن والأذكار ومواقيت الصلاة.',textAlign:TextAlign.center,style:TextStyle(color:Colors.white,height:1.7))])),const SizedBox(height:14),const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لماذا تدعم سكينة؟',style:TextStyle(fontSize:18,fontWeight:FontWeight.bold,color:deepGreen)),SizedBox(height:8),Text('• تطوير التطبيق وإضافة خدمات إسلامية جديدة\n• تحسين الأداء والصيانة\n• توفير محتوى موثوق\n• تغطية تكاليف الاستضافة والتطوير',style:TextStyle(height:1.9))])),const SizedBox(height:14),SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[const Text('بيانات المساهمة والتحويل',style:TextStyle(fontWeight:FontWeight.bold,fontSize:18,color:deepGreen)),const SizedBox(height:14),const Text('شركة المشقاص للصرافة',style:TextStyle(fontWeight:FontWeight.bold)),const SizedBox(height:10),_CopyRow(label:'اسم المستفيد',value:'عبد العزيز عوض',onCopy:()=>_copy(context,'عبد العزيز عوض')),_CopyRow(label:'رقم الحساب',value:'254264392',onCopy:()=>_copy(context,'254264392'))])),const SizedBox(height:14),const Text('الدعم اختياري تماماً، وجميع خدمات التطبيق متاحة دون اشتراط المساهمة. نسأل الله أن يبارك لكم ويجزيكم خيراً.',textAlign:TextAlign.center,style:TextStyle(color:Colors.white70,height:1.7)),const SizedBox(height:10),const Center(child:Text('تطوير وإنتاج: عبد العزيز عوض بن ثابت\n© 2026 سَكينة',textAlign:TextAlign.center,style:TextStyle(color:Colors.white60,fontSize:12)))]));}
 class _CopyRow extends StatelessWidget{final String label,value;final VoidCallback onCopy;const _CopyRow({required this.label,required this.value,required this.onCopy});@override Widget build(BuildContext context)=>Padding(padding:const EdgeInsets.symmetric(vertical:7),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:const TextStyle(color:Colors.white60,fontSize:12)),Text(value,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17))])),IconButton(onPressed:onCopy,icon:const Icon(Icons.copy,color:forest))]));}
 
-class SettingsPage extends StatelessWidget{const SettingsPage({super.key});@override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('الإعدادات')),body:ListView(padding:const EdgeInsets.all(18),children:[const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('إعدادات الصلاة',style:TextStyle(fontWeight:FontWeight.bold,color:deepGreen,fontSize:18)),SizedBox(height:8),Text('تُحسب المواقيت آلياً من موقع GPS وطريقة الحساب المختارة. افتح صفحة مواقيت الصلاة لضبط موقعك وطريقتك.') ])),const SCard(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('الموقع',style:TextStyle(fontWeight:FontWeight.bold,color:deepGreen,fontSize:18)),SizedBox(height:8),Text('يُطلب إذن الموقع عند فتح مواقيت الصلاة أول مرة لحساب المواقيت المحلية واتجاه القبلة. يمكنك رفض الإذن وإدخال إحداثيات الموقع يدوياً، أو السماح به ليحدد التطبيق موقعك تلقائياً.')]))]));}
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('الإعدادات')),
+    body: ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        const SCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('إعدادات الصلاة', style: TextStyle(fontWeight: FontWeight.bold, color: deepGreen, fontSize: 18)),
+              SizedBox(height: 8),
+              Text('تُحسب المواقيت آلياً من موقع GPS وطريقة الحساب المختارة. افتح صفحة مواقيت الصلاة لضبط موقعك وطريقتك.'),
+            ],
+          ),
+        ),
+        SCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('تنبيهات الأذان', style: TextStyle(fontWeight: FontWeight.bold, color: deepGreen, fontSize: 18)),
+              const SizedBox(height: 8),
+              const Text('فعّل الأذان الكامل عند دخول أوقات الصلوات، ويعمل التسجيل المحفوظ على الجهاز دون اتصال بالإنترنت.'),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const PrayerAdhanSettingsPage()),
+                ),
+                icon: const Icon(Icons.notifications_active_rounded),
+                label: const Text('إعداد تنبيهات الأذان'),
+              ),
+            ],
+          ),
+        ),
+        const SCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('الموقع', style: TextStyle(fontWeight: FontWeight.bold, color: deepGreen, fontSize: 18)),
+              SizedBox(height: 8),
+              Text('يُطلب إذن الموقع عند فتح مواقيت الصلاة أول مرة لحساب المواقيت المحلية واتجاه القبلة. يمكنك رفض الإذن وإدخال إحداثيات الموقع يدوياً، أو السماح به ليحدد التطبيق موقعك تلقائياً.'),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 class AboutPage extends StatelessWidget {
   const AboutPage({super.key});

@@ -81,6 +81,70 @@ jobs:
           manifest.write_text(text, encoding='utf-8')
           PY
 
+      - name: Install native full-Adhan background scheduler
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+
+          source = Path('tool/android')
+          package_dir = Path('android/app/src/main/kotlin/com/abdulaziz/sakinah')
+          package_dir.mkdir(parents=True, exist_ok=True)
+          for name in [
+              'MainActivity.kt',
+              'AdhanAlarmScheduler.kt',
+              'AdhanAlarmReceiver.kt',
+              'AdhanBootReceiver.kt',
+              'AdhanPlaybackService.kt',
+          ]:
+              path = source / name
+              if not path.is_file():
+                  raise SystemExit(f'Missing native Android source: {path}')
+              shutil.copyfile(path, package_dir / name)
+
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          text = manifest.read_text(encoding='utf-8')
+          permissions = [
+              'android.permission.RECEIVE_BOOT_COMPLETED',
+              'android.permission.SCHEDULE_EXACT_ALARM',
+              'android.permission.POST_NOTIFICATIONS',
+              'android.permission.FOREGROUND_SERVICE',
+              'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+              'android.permission.WAKE_LOCK',
+          ]
+          missing = [p for p in permissions if f'android:name="{p}"' not in text]
+          if missing:
+              lines = ''.join(f'    <uses-permission android:name="{p}" />{chr(10)}' for p in missing)
+              text = text.replace('<application', lines + '    <application', 1)
+
+          components = [
+              ('AdhanPlaybackService', '    <service android:name=".AdhanPlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'),
+              ('AdhanAlarmReceiver', '    <receiver android:name=".AdhanAlarmReceiver" android:exported="false" />'),
+              ('AdhanBootReceiver', '''    <receiver android:name=".AdhanBootReceiver" android:enabled="true" android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.TIME_SET" />
+                          <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                          <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                      </intent-filter>
+                  </receiver>'''),
+          ]
+          for class_name, component in components:
+              if f'android:name=".{class_name}"' not in text:
+                  text = text.replace('</application>', component + chr(10) + '    </application>', 1)
+          manifest.write_text(text, encoding='utf-8')
+          PY
+
+      - name: Verify native adhan integration
+        shell: bash
+        run: |
+          test -f android/app/src/main/kotlin/com/abdulaziz/sakinah/MainActivity.kt
+          test -f android/app/src/main/kotlin/com/abdulaziz/sakinah/AdhanPlaybackService.kt
+          grep -q 'SCHEDULE_EXACT_ALARM' android/app/src/main/AndroidManifest.xml
+          grep -q 'foregroundServiceType="mediaPlayback"' android/app/src/main/AndroidManifest.xml
+
       - name: Prepare bundled offline Mushaf pages
         shell: bash
         run: bash tool/prepare_mushaf_assets.sh
