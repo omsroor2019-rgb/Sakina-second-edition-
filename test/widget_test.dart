@@ -5,6 +5,7 @@ import 'package:sakinah/assistant.dart';
 import 'package:sakinah/data.dart';
 import 'package:sakinah/extra_pages.dart';
 import 'package:sakinah/hadith_library.dart';
+import 'package:sakinah/seasonal_devotions.dart';
 import 'package:sakinah/main.dart' as app;
 
 void main() {
@@ -160,6 +161,30 @@ void main() {
       'bukhari', 'muslim', 'abudawud', 'tirmidhi', 'nasai', 'ibnmajah',
     ]));
     expect(hadithApiBooks.every((book) => book.arabicName.isNotEmpty && book.displayName.isNotEmpty), isTrue);
+  });
+
+  test('Seasonal devotions includes Rajab, Shaban and Ramadan sections', () {
+    expect(seasonalMonths.map((m) => m.id), ['rajab', 'shaban', 'ramadan']);
+    expect(seasonalMonths.every((m) => m.tasks.length >= 5), isTrue);
+    expect(seasonalMonths.every((m) => m.entries.length >= 8), isTrue);
+    expect(seasonalMonths.every((m) =>
+      m.entries.every((entry) => entry.title.isNotEmpty &&
+        entry.text.trim().isNotEmpty && entry.source.trim().isNotEmpty)), isTrue);
+  });
+
+  test('Seasonal content distinguishes established practices from weak reports', () {
+    final rajab = seasonalMonths.firstWhere((m) => m.id == 'rajab');
+    expect(rajab.notice, contains('لا يثبت حديث صحيح'));
+    expect(rajab.entries.any((entry) =>
+      entry.title == 'تنبيه حول دعاء مشهور' &&
+      entry.text.contains('حديث ضعيف')), isTrue);
+
+    final shaban = seasonalMonths.firstWhere((m) => m.id == 'shaban');
+    expect(shaban.entries.any((entry) => entry.source.contains('البخاري 1969')), isTrue);
+
+    final ramadan = seasonalMonths.firstWhere((m) => m.id == 'ramadan');
+    expect(ramadan.entries.any((entry) => entry.title == 'دعاء ليلة القدر'), isTrue);
+    expect(ramadan.entries.any((entry) => entry.title == 'دعاء الإفطار'), isTrue);
   });
 
   test('Adhkar, hadiths and supplications are present', () {

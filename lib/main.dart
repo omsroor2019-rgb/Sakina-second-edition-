@@ -23,6 +23,7 @@ import 'global_prayer_engine.dart';
 import 'islamic_content.dart';
 import 'assistant.dart';
 import 'hijri_calendar.dart';
+import 'seasonal_devotions.dart';
 
 const Color forest = Color(0xFF008D38);
 const Color deepGreen = Color(0xFF16B94F);
@@ -1089,6 +1090,7 @@ class _HomePageState extends State<HomePage> {
             _HomeTile(icon: Icons.calendar_month_rounded, title: 'التقويم الهجري', onTap: () => _open(const HijriPage()), accent: gold),
             _HomeTile(icon: Icons.headphones_rounded, title: 'التلاوات', onTap: () => _open(const RecitersPage()), accent: forest),
             _HomeTile(icon: Icons.auto_awesome_rounded, title: 'مساعد سكينة', onTap: () => _open(const AssistantPage()), accent: gold),
+            _HomeTile(icon: Icons.nights_stay_rounded, title: 'نفحات إيمانية', onTap: () => _open(const SeasonalDevotionsPage()), accent: forest),
           ],
         ),
         const SectionTitle('ورد التسبيح اليومي'),
@@ -1990,6 +1992,7 @@ class MorePage extends StatelessWidget {
     const Text('المزيد', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w900, color: deepGreen)),
     const SizedBox(height: 12),
     _MoreTile(icon: Icons.checklist_rounded, title: 'متابعة عباداتي', subtitle: 'الصلوات والورد والعادات اليومية', page: const DailyWorshipPage()),
+    _MoreTile(icon: Icons.nights_stay_rounded, title: 'نفحات إيمانية', subtitle: 'أذكار وأدعية وأعمال رجب وشعبان ورمضان', page: const SeasonalDevotionsPage()),
     _MoreTile(icon: Icons.menu_book_rounded, title: 'خطة ختم القرآن', subtitle: 'اختر مدة الختمة وتابع تقدمك', page: const KhatmahPlannerPage()),
     _MoreTile(icon: Icons.search_rounded, title: 'البحث في القرآن', subtitle: 'ابحث داخل الآيات مع تطبيع الهمزات والتشكيل', page: QuranSearchPage(onOpenSurah: (number) => Navigator.push(context, MaterialPageRoute(builder: (_) => SurahPage(surah: surahs[number - 1]))))),
     _MoreTile(icon: Icons.bookmark_outline_rounded, title: 'علاماتي المحفوظة', subtitle: 'ارجع إلى الآيات التي حفظتها', page: BookmarksPage(onOpenSurah: (number) => Navigator.push(context, MaterialPageRoute(builder: (_) => SurahPage(surah: surahs[number - 1]))))),
