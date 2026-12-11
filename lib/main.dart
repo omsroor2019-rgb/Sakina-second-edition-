@@ -840,14 +840,14 @@ class _SakinahAppState extends State<SakinahApp> {
           onPrimary: Colors.white,
           secondary: gold,
           onSecondary: const Color(0xFF17130A),
-          surface: const Color(0xFF101512),
+          surface: const Color(0xE6101512),
           onSurface: ink,
-          surfaceContainerHighest: const Color(0xFF17221B),
+          surfaceContainerHighest: const Color(0xD917221B),
           outline: const Color(0xFF2A3A30),
         ),
-        scaffoldBackgroundColor: ivory,
+        scaffoldBackgroundColor: Colors.transparent,
         appBarTheme: const AppBarTheme(
-          backgroundColor: ivory,
+          backgroundColor: Colors.transparent,
           foregroundColor: Colors.white,
           centerTitle: true,
           elevation: 0,
@@ -860,7 +860,7 @@ class _SakinahAppState extends State<SakinahApp> {
           ),
         ),
         cardTheme: CardThemeData(
-          color: const Color(0xFF101512),
+          color: const Color(0xE6101512),
           elevation: 0,
           shadowColor: Colors.black.withValues(alpha: .18),
           shape: RoundedRectangleBorder(
@@ -889,7 +889,7 @@ class _SakinahAppState extends State<SakinahApp> {
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: const Color(0xFF101512),
+          fillColor: const Color(0xE6101512),
           hintStyle: const TextStyle(color: Colors.white54),
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           border: OutlineInputBorder(
@@ -906,8 +906,8 @@ class _SakinahAppState extends State<SakinahApp> {
           ),
         ),
         navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: const Color(0xFF0B100D),
-          indicatorColor: const Color(0xFF174A31),
+          backgroundColor: const Color(0xD90B100D),
+          indicatorColor: const Color(0xE6174A31),
           elevation: 0,
           labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
             color: states.contains(WidgetState.selected) ? Colors.white : Colors.white60,
@@ -923,7 +923,24 @@ class _SakinahAppState extends State<SakinahApp> {
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
         }),
       ),
-      builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox.shrink()),
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeSemantics(
+              child: Image.asset(
+                'assets/images/sakinah_background.webp',
+                fit: BoxFit.cover,
+                alignment: Alignment.center,
+                filterQuality: FilterQuality.medium,
+              ),
+            ),
+            const ColoredBox(color: Color(0x99050805)),
+            child ?? const SizedBox.shrink(),
+          ],
+        ),
+      ),
       home: const MainShell(),
     );
   }
@@ -943,6 +960,7 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: SafeArea(child: IndexedStack(index: tab, children: pages)),
       bottomNavigationBar: SafeArea(top: false, child: NavigationBar(
         height: 72,

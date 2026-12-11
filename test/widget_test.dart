@@ -133,6 +133,10 @@ void main() {
     expect(app.isSafeReciterEdition(r'reader\outside'), isFalse);
   });
 
+  test('Sakinah app wallpaper asset is included in the source tree', () {
+    expect(File('assets/images/sakinah_background.webp').existsSync(), isTrue);
+  });
+
   test('Hadith library module and app identity assets are present', () {
     expect(File('lib/hadith_library.dart').existsSync(), isTrue);
     expect(File('assets/images/sakinah_app_logo.png').existsSync(), isTrue);
