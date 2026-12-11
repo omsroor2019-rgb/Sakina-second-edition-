@@ -133,8 +133,11 @@ void main() {
     expect(app.isSafeReciterEdition(r'reader\outside'), isFalse);
   });
 
-  test('Sakinah app wallpaper asset is included in the source tree', () {
-    expect(File('assets/images/sakinah_background.webp').existsSync(), isTrue);
+  test('Sakinah launcher icon source is present and no logo wallpaper is bundled', () {
+    final icon = File('assets/images/sakinah_app_logo.png');
+    expect(icon.existsSync(), isTrue);
+    expect(icon.lengthSync(), greaterThan(10000));
+    expect(File('assets/images/sakinah_background.webp').existsSync(), isFalse);
   });
 
   test('Hadith library module and app identity assets are present', () {

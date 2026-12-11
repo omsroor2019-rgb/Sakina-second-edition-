@@ -163,6 +163,9 @@ jobs:
       - name: Resolve dependencies
         run: flutter pub get
 
+      - name: Generate Sakinah launcher icon
+        run: dart run flutter_launcher_icons
+
       - name: Verify generated Android project
         run: test -f android/app/src/main/AndroidManifest.xml
 
